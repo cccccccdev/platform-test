@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Cascader, Form, Input, Modal, Select, Typography } from 'antd';
+import { Cascader, Button, Form, Input, Modal, Select, Typography } from 'antd';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import MappingOperationSelector, { type MappingOperationConfig, type MappingOperationOption } from './MappingOperationSelector';
 import type { ConditionalAssignmentConfig, ConditionalAssignmentField } from './conditionalAssignmentModel';
 import { operationResultType } from './operationResultType';
+import { ArrayElementModal, ArrayPathPreview, leafFieldPath, pathUnderArray, type ArrayElementChoice } from './ArrayElementSelect';
 
 const { Text } = Typography;
 
@@ -67,6 +68,10 @@ export default function PathVariableMappingEditor({ variables, mappingName, sour
   const [referenceVariable, setReferenceVariable] = useState<string | null>(null);
   const [referenceMode, setReferenceMode] = useState<'default' | 'customPrefix'>('default');
   const [referencePrefix, setReferencePrefix] = useState('');
+  // source 选到数组下元素时的取元素声明弹窗（不含 `*`），选择结果落在行级表单字段上。
+  const [arrayModal, setArrayModal] = useState<{ variable: string; path: string } | null>(null);
+  const [modalChoice, setModalChoice] = useState<ArrayElementChoice>('first');
+  const [modalIndex, setModalIndex] = useState(0);
   const conditionalFields = useMemo(() => flattenConditionalFields(sourceOptions), [sourceOptions]);
   if (variables.length === 0) return <div style={{ padding: '14px 16px', color: '#8c8c8c', background: '#fafafa', borderRadius: 6 }}>{emptyText}</div>;
   return (
@@ -81,24 +86,49 @@ export default function PathVariableMappingEditor({ variables, mappingName, sour
             const operation = getFieldValue([mappingName, variable, 'operation']) as string[] | undefined;
             const operationConfig = getFieldValue([mappingName, variable, 'operationConfig']) as MappingOperationConfig | undefined;
             const conditionalConfig = getFieldValue([mappingName, variable, 'conditionalConfig']) as ConditionalAssignmentConfig | undefined;
+            const elementChoice = getFieldValue([mappingName, variable, 'sourceArrayElement']) as ArrayElementChoice | undefined;
+            const elementIndex = getFieldValue([mappingName, variable, 'sourceArrayElementIndex']) as number | undefined;
+            const sourceLeaf = leafFieldPath(source);
             return (
               <div style={{ display: 'grid', gridTemplateColumns: columns, gap: 8, alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f5f5f5' }}>
                 {/* 本行赋值选中条件赋值后，左侧来源控件没有可填内容，整段让位给一行提示文字。 */}
                 {operation?.[0] === 'conditional-assignment'
                   ? <div style={{ gridColumn: '1 / 4', color: '#8c8c8c', fontSize: 12 }}>Please config the conditional assignment.</div>
                   : <>
-                    <Form.Item name={[mappingName, variable, 'source']} rules={[{ validator: (_, valueSource: string[] | undefined) => {
-                      return valueSource && valueSource.length ? Promise.resolve() : Promise.reject(new Error('Select value source'));
-                    } }]} style={{ margin: 0 }}>
-                      <Cascader placeholder="Select source value" options={sourceOptions} expandTrigger="click" showSearch onChange={(next) => {
-                        if ((next as string[]).at(-1) === 'generated.reference-number') {
-                          const existing = form.getFieldValue([mappingName, variable, 'generatedDataConfig']);
-                          setReferenceMode(existing?.mode ?? 'default');
-                          setReferencePrefix(existing?.prefix ?? '');
-                          setReferenceVariable(variable);
-                        }
-                      }} />
-                    </Form.Item>
+                    <div style={{ minWidth: 0 }}>
+                      <Form.Item name={[mappingName, variable, 'source']} rules={[{ validator: (_, valueSource: string[] | undefined) => {
+                        return valueSource && valueSource.length ? Promise.resolve() : Promise.reject(new Error('Select value source'));
+                      } }]} style={{ margin: 0 }}>
+                        <Cascader placeholder="Select source value" options={sourceOptions} expandTrigger="click" showSearch onChange={(next) => {
+                          // 选到数组下元素 → 立即弹窗声明取哪个元素（不含 `*`）；非数组来源清掉旧声明。
+                          const leaf = leafFieldPath(next as string[]) ?? '';
+                          if (pathUnderArray(leaf)) {
+                            if (readOnly) return;
+                            const previousIndex = form.getFieldValue([mappingName, variable, 'sourceArrayElementIndex']);
+                            setModalChoice('custom');
+                            setModalIndex(typeof previousIndex === 'number' && previousIndex >= 0 ? previousIndex : 0);
+                            setArrayModal({ variable, path: leaf });
+                          } else {
+                            form.setFieldValue([mappingName, variable, 'sourceArrayElement'], undefined);
+                            form.setFieldValue([mappingName, variable, 'sourceArrayElementIndex'], undefined);
+                          }
+                          if ((next as string[]).at(-1) === 'generated.reference-number') {
+                            const existing = form.getFieldValue([mappingName, variable, 'generatedDataConfig']);
+                            setReferenceMode(existing?.mode ?? 'default');
+                            setReferencePrefix(existing?.prefix ?? '');
+                            setReferenceVariable(variable);
+                          }
+                        }} />
+                      </Form.Item>
+                      {sourceLeaf && pathUnderArray(sourceLeaf) && (
+                        <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <ArrayPathPreview path={sourceLeaf} choice={elementChoice ?? 'first'} index={elementIndex} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
+                          <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }} disabled={readOnly} onClick={() => { setModalChoice('custom'); setModalIndex(typeof elementIndex === 'number' && elementIndex >= 0 ? elementIndex : 0); setArrayModal({ variable, path: sourceLeaf }); }}>
+                            {elementChoice ? 'Change' : 'Select element'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
                     <Text>{selectedType(sourceOptions, source)}</Text>
                     <ArrowRightOutlined style={{ color: '#8c8c8c' }} />
                   </>}
@@ -128,6 +158,22 @@ export default function PathVariableMappingEditor({ variables, mappingName, sour
           }}
         </Form.Item>
       ))}
+      <ArrayElementModal
+        open={arrayModal !== null}
+        path={arrayModal?.path ?? ''}
+        allowAll={false}
+        targetHint={false}
+        initialChoice={modalChoice}
+        initialIndex={modalIndex}
+        onCancel={() => setArrayModal(null)}
+        onConfirm={(choice, index) => {
+          if (arrayModal) {
+            form.setFieldValue([mappingName, arrayModal.variable, 'sourceArrayElement'], choice);
+            form.setFieldValue([mappingName, arrayModal.variable, 'sourceArrayElementIndex'], choice === 'custom' ? index : undefined);
+          }
+          setArrayModal(null);
+        }}
+      />
       <Modal title="Generate Reference Number" open={referenceVariable !== null} okButtonProps={{ disabled: referenceMode === 'customPrefix' && !referencePrefix.trim() }} onCancel={() => setReferenceVariable(null)} onOk={() => {
         if (referenceVariable) form.setFieldValue([mappingName, referenceVariable, 'generatedDataConfig'], { mode: referenceMode, prefix: referenceMode === 'customPrefix' ? referencePrefix.trim() : undefined });
         setReferenceVariable(null);

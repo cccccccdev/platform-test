@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Alert, Button, Cascader, Divider, Drawer, Input, message, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
+import { ArrayElementModal, ArrayPathPreview, pathUnderArray } from './ArrayElementSelect';
 import { ArrowLeftOutlined, CheckCircleOutlined, CloudUploadOutlined, DeleteOutlined, LockOutlined, SaveOutlined } from '@ant-design/icons';
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, addEdge, MarkerType } from '@xyflow/react';
 import type { Connection, Edge, Node } from '@xyflow/react';
@@ -105,7 +106,8 @@ export default function MatchCapabilityEditorPage() {
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(configuration?.rules[0]?.id ?? null);
   const [activeDrawer, setActiveDrawer] = useState<'preprocess' | 'condition' | 'capability' | 'order' | null>(null);
   const [capabilityDraft, setCapabilityDraft] = useState<Pick<MatchRule, 'bt' | 'ability' | 'action'>>({ bt: '', ability: '', action: '' });
-  const [orderDraft, setOrderDraft] = useState<{ singleNoField: string; referenceField?: 'requestReference' | 'responseReference' }>({ singleNoField: '' });
+  const [orderDraft, setOrderDraft] = useState<{ singleNoField: string; singleNoFieldElement?: 'first' | 'last' | 'custom'; singleNoFieldElementIndex?: number; referenceField?: 'requestReference' | 'responseReference' }>({ singleNoField: '' });
+  const [orderArrayModal, setOrderArrayModal] = useState<{ path: string; choice: 'first' | 'last' | 'custom'; index: number } | null>(null);
   const [showSubmitRemark, setShowSubmitRemark] = useState(false);
   const [submitRemark, setSubmitRemark] = useState('');
   const readOnly = searchParams.get('mode') === 'detail';
@@ -251,7 +253,7 @@ export default function MatchCapabilityEditorPage() {
     if (ruleId) setSelectedRuleId(ruleId);
     const rule = configuration.rules.find((item) => item.id === (ruleId ?? selectedRuleId));
     if (drawer === 'capability' && rule) setCapabilityDraft({ bt: rule.bt, ability: rule.ability, action: rule.action });
-    if (drawer === 'order') setOrderDraft({ singleNoField: configuration.singleNoField, referenceField: configuration.referenceField });
+    if (drawer === 'order') setOrderDraft({ singleNoField: configuration.singleNoField, singleNoFieldElement: configuration.singleNoFieldElement, singleNoFieldElementIndex: configuration.singleNoFieldElementIndex, referenceField: configuration.referenceField });
     setActiveDrawer(drawer);
   };
   return (
@@ -349,11 +351,43 @@ export default function MatchCapabilityEditorPage() {
           onChange={(value) => {
             const selectedPath = value.filter((item): item is string | number => item != null).join('.');
             if (value.length !== 2 || !isConfiguredRequestField(selectedPath)) return;
-            setOrderDraft((draft) => ({ ...draft, singleNoField: selectedPath }));
+            // 字段位于数组下（路径含 `_items`）→ 立即弹窗声明取哪个元素（与 http/condition 口径一致，不含 `*`）。
+            if (pathUnderArray(selectedPath)) {
+              setOrderDraft((draft) => ({
+                ...draft,
+                singleNoField: selectedPath,
+                singleNoFieldElement: draft.singleNoFieldElement ?? 'first',
+                singleNoFieldElementIndex: typeof draft.singleNoFieldElementIndex === 'number' ? draft.singleNoFieldElementIndex : 0,
+              }));
+              setOrderArrayModal({ path: selectedPath, choice: orderDraft.singleNoFieldElement ?? 'first', index: typeof orderDraft.singleNoFieldElementIndex === 'number' ? orderDraft.singleNoFieldElementIndex : 0 });
+            } else {
+              setOrderDraft((draft) => ({ ...draft, singleNoField: selectedPath, singleNoFieldElement: undefined, singleNoFieldElementIndex: undefined }));
+            }
           }}
         />
+        {orderDraft.singleNoField && pathUnderArray(orderDraft.singleNoField) && (
+          <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <ArrayPathPreview path={orderDraft.singleNoField} choice={orderDraft.singleNoFieldElement ?? 'first'} index={orderDraft.singleNoFieldElementIndex} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
+            <Button type="link" size="small" disabled={readOnly} style={{ padding: 0, height: 'auto', fontSize: 11 }} onClick={() => setOrderArrayModal({ path: orderDraft.singleNoField, choice: orderDraft.singleNoFieldElement ?? 'first', index: typeof orderDraft.singleNoFieldElementIndex === 'number' ? orderDraft.singleNoFieldElementIndex : 0 })}>
+              {orderDraft.singleNoFieldElement ? 'Change' : 'Select element'}
+            </Button>
+          </div>
+        )}
         <div style={{ color: '#8c8c8c', fontSize: 11, margin: '14px 0 6px' }}>Compare with gateway order</div>
         <Select disabled={readOnly} value={orderDraft.referenceField} placeholder="Select reference" style={{ width: '100%' }} options={[{ value: 'requestReference' }, { value: 'responseReference' }]} onChange={(referenceField) => setOrderDraft((draft) => ({ ...draft, referenceField }))} />
+        <ArrayElementModal
+          open={orderArrayModal !== null}
+          path={orderArrayModal?.path ?? ''}
+          allowAll={false}
+          targetHint={false}
+          initialChoice={orderArrayModal?.choice}
+          initialIndex={orderArrayModal?.index}
+          onCancel={() => setOrderArrayModal(null)}
+          onConfirm={(choice, index) => {
+            setOrderDraft((draft) => ({ ...draft, singleNoFieldElement: choice === 'all' ? 'first' : choice, singleNoFieldElementIndex: choice === 'custom' ? index : undefined }));
+            setOrderArrayModal(null);
+          }}
+        />
       </Drawer>
 
     </div>

@@ -7,6 +7,7 @@ import MappingOperationSelector, { type MappingOperationConfig, type MappingOper
 import type { ConditionalAssignmentConfig, ConditionalAssignmentField } from './conditionalAssignmentModel';
 import { createInitialConfig } from './conditionalAssignmentModel';
 import { operationResultType } from './operationResultType';
+import { ArrayElementModal, ArrayPathPreview, leafFieldPath, pathUnderArray, type ArrayElementChoice } from './ArrayElementSelect';
 
 const { Text } = Typography;
 
@@ -28,6 +29,9 @@ export interface FlatMappingField {
   targetValue?: string;
   targetMappings?: TargetMapping[];
   generatedDataConfig?: { mode: 'default' | 'customPrefix'; prefix?: string };
+  /** source 选到数组下元素（路径含 `_items`）时声明的取元素方式（request 方向，不含 `*`）。 */
+  sourceArrayElement?: ArrayElementChoice;
+  sourceArrayElementIndex?: number;
 }
 
 interface ValueOption {
@@ -168,6 +172,10 @@ export default function FlatFieldMappingEditor({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [referenceConfigIndex, setReferenceConfigIndex] = useState<number | null>(null);
   const [referenceForm] = Form.useForm<{ mode: 'default' | 'customPrefix'; prefix?: string }>();
+  // source 选到数组下元素时的取元素声明弹窗（request 方向，不含 `*`）。
+  const [arrayModal, setArrayModal] = useState<{ index: number; path: string } | null>(null);
+  const [modalChoice, setModalChoice] = useState<ArrayElementChoice>('first');
+  const [modalIndex, setModalIndex] = useState(0);
   /**
    * response 方向的唯一可信值：先把非目标行上的 conditional 痕迹剥干净。
    * 渲染与写操作都基于它，脏数据既不会显示也会在交互后写回。干净时返回原引用。
@@ -222,12 +230,27 @@ export default function FlatFieldMappingEditor({
     };
     emit([...base, targetRow]);
   };
-  const selectSource = (index: number, sourceValue: string[]) => {
-    update(index, { sourceValue });
-    if (sourceValue[sourceValue.length - 1] === 'generated.reference-number') {
+  const openArrayModal = (index: number, path: string) => {
+    if (readOnly) return;
+    const item = effectiveValue[index];
+    setModalChoice(item?.sourceArrayElement ?? 'custom');
+    setModalIndex(typeof item?.sourceArrayElementIndex === 'number' && item.sourceArrayElementIndex >= 0 ? item.sourceArrayElementIndex : 0);
+    setArrayModal({ index, path });
+  };
+  const selectSource = (index: number, sourceValue: string | string[]) => {
+    const leaf = leafFieldPath(sourceValue) ?? '';
+    if (leaf === 'generated.reference-number') {
+      update(index, { sourceValue });
       referenceForm.setFieldsValue(effectiveValue[index].generatedDataConfig ?? { mode: 'default', prefix: '' });
       setReferenceConfigIndex(index);
+      return;
     }
+    // ★ 单次 emit 同时写入 sourceValue 并清掉旧的数组元素声明。
+    // 不能拆成两次 update：update 基于渲染时的 effectiveValue 快照，第二次会把第一次刚写入的 sourceValue 覆盖丢失，
+    // 表现就是「级联显示着字段、下方却没有预览和 Change 入口」。
+    update(index, { sourceValue, sourceArrayElement: undefined, sourceArrayElementIndex: undefined });
+    // 选到数组下元素 → 立即弹窗声明取哪个元素（不含 `*`）。
+    if (pathUnderArray(leaf)) openArrayModal(index, leaf);
   };
 
   return (
@@ -264,8 +287,22 @@ export default function FlatFieldMappingEditor({
                     ? <div style={{ gridColumn: '1 / 4', color: '#8c8c8c', fontSize: 12 }}>Please config the conditional assignment.</div>
                     : <>
                       {sourceCascader
-                        ? <Cascader value={item.sourceValue as string[] | undefined} placeholder={sourcePlaceholder} options={cascaderSourceOptions} expandTrigger="click" showSearch onChange={(sourceValue) => selectSource(index, sourceValue as string[])} />
-                        : <Select value={item.sourceValue as string | undefined} placeholder={sourcePlaceholder} options={sourceOptions} onChange={(sourceValue) => update(index, { sourceValue })} />}
+                        ? <div style={{ minWidth: 0 }}>
+                          <Cascader value={item.sourceValue as string[] | undefined} placeholder={sourcePlaceholder} options={cascaderSourceOptions} expandTrigger="click" showSearch onChange={(sourceValue) => selectSource(index, sourceValue as string[])} />
+                          {(() => {
+                            const leaf = leafFieldPath(item.sourceValue);
+                            if (!leaf || !pathUnderArray(leaf)) return null;
+                            return (
+                              <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <ArrayPathPreview path={leaf} choice={item.sourceArrayElement ?? 'first'} index={item.sourceArrayElementIndex} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
+                                <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }} disabled={readOnly} onClick={() => openArrayModal(index, leaf)}>
+                                  {item.sourceArrayElement ? 'Change' : 'Select element'}
+                                </Button>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                        : <Select value={item.sourceValue as string | undefined} placeholder={sourcePlaceholder} options={sourceOptions} onChange={(sourceValue) => selectSource(index, sourceValue)} />}
                       <Text style={{ fontSize: 12 }}>{optionType(sourceOptions, item.sourceValue)}</Text>
                       <ArrowRightOutlined style={{ color: '#8c8c8c' }} />
                     </>}
@@ -322,6 +359,19 @@ export default function FlatFieldMappingEditor({
           </div>
         </div>
       </div>
+      <ArrayElementModal
+        open={arrayModal !== null}
+        path={arrayModal?.path ?? ''}
+        allowAll={false}
+        targetHint={false}
+        initialChoice={modalChoice}
+        initialIndex={modalIndex}
+        onCancel={() => setArrayModal(null)}
+        onConfirm={(choice, index) => {
+          if (arrayModal) update(arrayModal.index, { sourceArrayElement: choice, sourceArrayElementIndex: choice === 'custom' ? index : undefined });
+          setArrayModal(null);
+        }}
+      />
       <Modal
         title="Generate Reference Number"
         open={referenceConfigIndex !== null}

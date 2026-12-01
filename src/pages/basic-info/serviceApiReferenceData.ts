@@ -48,6 +48,11 @@ export const serviceApiRequestFields: ServiceApiField[] = [
   field('req-reference', 'requestReference', 'String', 'EFFECT_ON_BIDIRECTIONAL', '关联请求单号', 1),
   field('req-session-id', 'sessionId', 'String', 'EFFECT_ON_BIDIRECTIONAL', '会话ID', 1),
   field('req-extra-request', 'extraRequest', 'Object', undefined, ''),
+  // Demo 造数：extraRequest 下 Array<Object>，用于验收数组元素映射。
+  field('req-extra-array', 'anArrayTest', 'Array', undefined, '数组对象测试', 1),
+  field('req-extra-array-items', '_items', 'Object', undefined, '', 2),
+  field('req-extra-array-bno', 'bNo', 'String', 'EFFECT_ON_BIDIRECTIONAL', '数组元素编号', 3),
+  field('req-extra-array-amount', 'amount', 'BigDecimal', 'EFFECT_ON_BIDIRECTIONAL', '数组元素金额', 3),
 ];
 
 export const serviceApiResponseFields: ServiceApiField[] = [
@@ -79,4 +84,9 @@ export const serviceApiResponseFields: ServiceApiField[] = [
   field('res-channel-response-code', 'channelResponseCode', 'String', 'EFFECT_ON_BIDIRECTIONAL', '渠道响应码', 1),
   field('res-channel-response-msg', 'channelResponseMsg', 'String', 'EFFECT_ON_BIDIRECTIONAL', '渠道响应信息', 1),
   field('res-extra-response', 'extraResponse', 'Object', undefined, ''),
+  // Demo 造数：extraResponse 下 Array<Object>，用于验收数组元素映射。
+  field('res-extra-array', 'anArrayTest', 'Array', undefined, '数组对象测试', 1),
+  field('res-extra-array-items', '_items', 'Object', undefined, '', 2),
+  field('res-extra-array-bno', 'bNo', 'String', 'EFFECT_ON_UPSTREAM', '数组元素编号', 3),
+  field('res-extra-array-amount', 'amount', 'BigDecimal', 'EFFECT_ON_UPSTREAM', '数组元素金额', 3),
 ];

@@ -5,6 +5,7 @@ import { AlignLeftOutlined, CloseOutlined, HolderOutlined, MinusOutlined, PlusOu
 import MappingOperationSelector, { type MappingOperationConfig } from './MappingOperationSelector';
 import { mappingOperationOptions } from './mappingOperationOptions';
 import { operationNeedsConfig } from './operationConfigs';
+import { ArrayPathPreview, pathUnderArray, useArrayElementPicker, type FixedArrayElement } from './ArrayElementSelect';
 
 const { Text } = Typography;
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
@@ -12,7 +13,7 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 type ValueOption = { label: string; value: string; type?: string };
 /** 取值来源：SPI 字段 / Global Variable。生产下拉即这两项。 */
 type ValueSource = 'spi' | 'global';
-type ConditionRow = { id: string; relation: 'AND' | 'OR'; leftSource: ValueSource; leftValue: string; leftType: string; leftOperation?: string[]; leftOperationConfig?: MappingOperationConfig; operator: string; rightSource: ValueSource; rightValue: string; rightOperation?: string[]; rightOperationConfig?: MappingOperationConfig };
+type ConditionRow = { id: string; relation: 'AND' | 'OR'; leftSource: ValueSource; leftValue: string; leftType: string; leftArrayElement?: FixedArrayElement; leftArrayElementIndex?: number; leftOperation?: string[]; leftOperationConfig?: MappingOperationConfig; operator: string; rightSource: ValueSource; rightValue: string; rightArrayElement?: FixedArrayElement; rightArrayElementIndex?: number; rightOperation?: string[]; rightOperationConfig?: MappingOperationConfig };
 type ConditionGroup = { id: string; relation: 'AND' | 'OR'; conditions: ConditionRow[] };
 export type ConditionBranchConfig = { branchName: string; scriptMode: boolean; groups: ConditionGroup[]; script: string };
 
@@ -132,6 +133,8 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
   const [groups, setGroups] = useState<ConditionGroup[]>([createGroup()]);
   const [script, setScript] = useState(GROOVY_TEMPLATE);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  /** 左值 / 右值选中数组下字段时的元素选择（无 `*`）。 */
+  const { pick: pickArrayElement, modal: arrayElementModal } = useArrayElementPicker();
   const globals = useMemo(() => globalVariableOptions.map((option) => ({ ...option, type: option.type ?? 'String' })), [globalVariableOptions]);
 
   useEffect(() => {
@@ -154,15 +157,40 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
   }, [open, value]);
 
   const optionsFor = (source: ValueSource) => source === 'global' ? globals : fieldOptions;
+  /**
+   * `in` 操作符豁免：左/右值允许直接选 Array 集合（Array 父节点与 `_items` 节点本身），
+   * 不弹下标、无元素声明。扁平候选里只有叶子字段，这里从含 `_items` 的路径派生集合节点候选。
+   */
+  const withArrayParents = (base: ValueOption[]): ValueOption[] => {
+    const parents = new Map<string, ValueOption>();
+    base.forEach((option) => {
+      const segments = option.value.split('.');
+      const lastItems = segments.lastIndexOf('_items');
+      if (lastItems < 0) return;
+      [segments.slice(0, lastItems).join('.'), segments.slice(0, lastItems + 1).join('.')].forEach((value) => {
+        if (value && !parents.has(value)) parents.set(value, { label: value, value, type: 'Array' });
+      });
+    });
+    return [...base, ...parents.values()];
+  };
   const patchGroup = (groupId: string, updates: Partial<ConditionGroup>) => setGroups((current) => current.map((group) => group.id === groupId ? { ...group, ...updates } : group));
-  const patchRow = (group: ConditionGroup, rowId: string, updates: Partial<ConditionRow>) => patchGroup(group.id, { conditions: group.conditions.map((row) => row.id === rowId ? { ...row, ...updates } : row) });
+  // 行级更新必须基于 setGroups 的最新 state 重建（不能用调用方闭包里的 group.conditions）——
+  // 元素弹窗 Confirm 时闭包里的 group 还是选字段之前的旧快照，直接复用会把刚写入的 leftValue/rightValue 覆盖丢失。
+  const patchRow = (group: ConditionGroup, rowId: string, updates: Partial<ConditionRow>) =>
+    setGroups((current) => current.map((g) => g.id === group.id
+      ? { ...g, conditions: g.conditions.map((row) => row.id === rowId ? { ...row, ...updates } : row) }
+      : g));
   const selectLeftValue = (group: ConditionGroup, row: ConditionRow, leftValue: string) => {
-    const leftType = optionsFor(row.leftSource).find((option) => option.value === leftValue)?.type ?? 'String';
+    // `in` 已选时左值候选含集合节点（withArrayParents 派生），type 查找也要覆盖它们，否则集合节点回退成 String。
+    const pool = row.operator === 'in' ? withArrayParents(optionsFor(row.leftSource)) : optionsFor(row.leftSource);
+    const leftType = pool.find((option) => option.value === leftValue)?.type ?? 'String';
     // 左值换了类型，原运算符与已叠加的取值转换可能都不再适用，一并清空，避免存下类型不匹配的配置。
     // Boolean 例外：运算符固定为 `=`，直接补齐而不是清空。
     patchRow(group, row.id, {
       leftValue,
       leftType,
+      leftArrayElement: undefined,
+      leftArrayElementIndex: undefined,
       leftOperation: undefined,
       leftOperationConfig: undefined,
       operator: isBooleanType(leftType) ? '=' : '',
@@ -170,6 +198,13 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
       rightOperation: undefined,
       rightOperationConfig: undefined,
     });
+    // 选中数组下字段 → 弹窗声明取哪个元素（比较必须落到单个值，故不含 `*`）。
+    // `in` 例外：选中的是 Array 集合（父节点或 `_items` 节点本身）时不需要下标。
+    // 非数组字段不弹窗（上方 patchRow 已清旧声明）。
+    if (pathUnderArray(leftValue) && !(row.operator === 'in' && leftValue.endsWith('._items'))) {
+      pickArrayElement(leftValue, { choice: row.leftArrayElement, index: row.leftArrayElementIndex }, (choice, index) =>
+        patchRow(group, row.id, { leftArrayElement: choice, leftArrayElementIndex: index }));
+    }
   };
 
   /**
@@ -317,7 +352,12 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
 
           {group.conditions.map((row, rowIndex) => {
             const booleanLeft = isBooleanType(row.leftType);
-            const rightOptions = optionsFor(row.rightSource).filter((option) => !row.leftType || (option.type ?? 'String') === row.leftType);
+            const inOperator = row.operator === 'in';
+            // `in` 时左右值候选追加 Array 集合节点（父节点 / `_items` 本身）；右值不再按左值类型过滤（集合与元素类型不同）。
+            const leftOptions = inOperator ? withArrayParents(optionsFor(row.leftSource)) : optionsFor(row.leftSource);
+            const rightOptions = inOperator
+              ? withArrayParents(optionsFor(row.rightSource))
+              : optionsFor(row.rightSource).filter((option) => !row.leftType || (option.type ?? 'String') === row.leftType);
             const valueless = isValueless(row.operator);
             const errors = errorsFor(row);
             const typeTag = (empty: boolean, message?: string) => (
@@ -354,12 +394,27 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
                   value={row.leftValue || undefined}
                   placeholder={row.leftSource === 'global' ? 'Select global variable' : 'Select SPI field'}
                   optionFilterProp="label"
-                  options={optionsFor(row.leftSource)}
+                  options={leftOptions}
                   status={errors.leftValue ? 'error' : undefined}
                   style={{ flex: 1 }}
                   onChange={(leftValue) => selectLeftValue(group, row, leftValue)}
                 />
               </Space.Compact>
+              {/* 左值在数组下：方括号展示所选元素（不含 `*`）；`in` 选了集合节点本身时无下标声明，不展示。 */}
+              {row.leftValue && pathUnderArray(row.leftValue) && !(inOperator && row.leftValue.endsWith('._items')) && (
+                <div style={{ marginTop: 2, fontSize: 11, fontFamily: MONO, color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <ArrayPathPreview path={row.leftValue} choice={row.leftArrayElement ?? 'first'} index={row.leftArrayElementIndex} />
+                  <Button
+                    type="link"
+                    size="small"
+                    disabled={readOnly}
+                    style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                    onClick={() => pickArrayElement(row.leftValue, { choice: row.leftArrayElement, index: row.leftArrayElementIndex }, (choice, index) => patchRow(group, row.id, { leftArrayElement: choice, leftArrayElementIndex: index }))}
+                  >
+                    {row.leftArrayElement ? 'Change' : 'Select element'}
+                  </Button>
+                </div>
+              )}
               {errors.leftType && <div style={errorText}>{errors.leftType}</div>}
               {errors.leftValue && <div style={errorText}>{errors.leftValue}</div>}
 
@@ -431,9 +486,31 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
                     options={rightOptions}
                     status={errors.rightValue ? 'error' : undefined}
                     style={{ flex: 1 }}
-                    onChange={(rightValue) => patchRow(group, row.id, { rightValue, rightOperation: undefined, rightOperationConfig: undefined })}
+                    onChange={(rightValue) => {
+                      patchRow(group, row.id, { rightValue, rightArrayElement: undefined, rightArrayElementIndex: undefined, rightOperation: undefined, rightOperationConfig: undefined });
+                      // 右值选到数组下字段 → 同样声明取哪个元素；`in` 选集合节点本身时不需要下标；非数组字段不弹窗。
+                      if (pathUnderArray(rightValue) && !(inOperator && rightValue.endsWith('._items'))) {
+                        pickArrayElement(rightValue, { choice: row.rightArrayElement, index: row.rightArrayElementIndex }, (choice, index) =>
+                          patchRow(group, row.id, { rightArrayElement: choice, rightArrayElementIndex: index }));
+                      }
+                    }}
                   />
                 </Space.Compact>}
+              {/* 右值在数组下：方括号展示所选元素；`in` 选了集合节点本身时无下标声明，不展示。 */}
+              {!booleanLeft && !valueless && row.rightValue && pathUnderArray(row.rightValue) && !(inOperator && row.rightValue.endsWith('._items')) && (
+                <div style={{ marginTop: 2, fontSize: 11, fontFamily: MONO, color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <ArrayPathPreview path={row.rightValue} choice={row.rightArrayElement ?? 'first'} index={row.rightArrayElementIndex} />
+                  <Button
+                    type="link"
+                    size="small"
+                    disabled={readOnly}
+                    style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                    onClick={() => pickArrayElement(row.rightValue, { choice: row.rightArrayElement, index: row.rightArrayElementIndex }, (choice, index) => patchRow(group, row.id, { rightArrayElement: choice, rightArrayElementIndex: index }))}
+                  >
+                    {row.rightArrayElement ? 'Change' : 'Select element'}
+                  </Button>
+                </div>
+              )}
               {errors.rightType && <div style={errorText}>{errors.rightType}</div>}
               {errors.rightValue && <div style={errorText}>{errors.rightValue}</div>}
 
@@ -483,6 +560,7 @@ export default function ConditionConfigurationDrawer({ open, targetComponent, fi
         wordBreak: 'break-all',
       }}>{expression}</div>
     </>}
+    {arrayElementModal}
   </Drawer>;
 }
 

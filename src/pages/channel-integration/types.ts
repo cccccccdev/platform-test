@@ -68,6 +68,9 @@ export interface CapabilityDecisionVersion {
   matchType: MatchingType;
   matchFieldSource?: 'query' | 'header' | 'body';
   singleNoField: string;
+  /** 命中的请求字段位于数组下时取哪个元素（`first`/`last`/`custom`，含 `_items` 的路径才有意义）。 */
+  singleNoFieldElement?: 'first' | 'last' | 'custom';
+  singleNoFieldElementIndex?: number;
   referenceField?: 'requestReference' | 'responseReference';
   matchFields: string[];
   rules: MatchRule[];
@@ -108,6 +111,9 @@ export interface InboundEndpoint {
   matchType: MatchingType;
   matchFieldSource?: 'query' | 'header' | 'body';
   singleNoField: string;
+  /** 命中的请求字段位于数组下时取哪个元素（`first`/`last`/`custom`，含 `_items` 的路径才有意义）。 */
+  singleNoFieldElement?: 'first' | 'last' | 'custom';
+  singleNoFieldElementIndex?: number;
   referenceField?: 'requestReference' | 'responseReference';
   matchFields: string[];
   rules: MatchRule[];

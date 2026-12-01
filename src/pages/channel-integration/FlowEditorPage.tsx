@@ -1911,6 +1911,9 @@ export default function FlowEditorPage() {
 
   // Unsaved changes warning modal
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  // 退出画布时用于区分「有修改 / 无修改」的基线快照：进入画布时记录，离开时对比。
+  const [flowDirty, setFlowDirty] = useState(false);
+  const flowSnapshotRef = useRef('');
 
   // Handle field selection from Context panel when mapping is active
   const handleContextFieldSelect = useCallback((fieldPath: string) => {
@@ -2227,9 +2230,31 @@ export default function FlowEditorPage() {
     setNodes((storedFlow.canvasNodes ?? []).map(toRuntimeNode));
     setEdges((storedFlow.canvasEdges ?? []).map(toRuntimeEdge));
     initializedFlowRef.current = storedFlow.id;
+    // 记录进入画布时的结构快照，供退出弹窗判断是否有修改。
+    flowSnapshotRef.current = JSON.stringify({
+      nodes: (storedFlow.canvasNodes ?? []).map((item) => ({ id: item.id, componentCode: item.componentCode, x: item.x, y: item.y, status: item.status ?? 'not_started', config: item.config })),
+      edges: (storedFlow.canvasEdges ?? []).map((item) => ({ id: item.id, source: item.source, target: item.target, data: item.data })),
+    });
     const action = storedFlow.triggerEvents?.[0] ?? storedFlow.contextActions?.[0] ?? 'TRANSACTION';
     setSpiData({ businessType: params.bt ?? '', ability: params.ability ?? '', action });
   }, [params.ability, params.bt, storedFlow, toRuntimeEdge, toRuntimeNode]);
+
+  // 画布内容（节点位置/结构/配置、连线）与基线快照不一致即视为有修改；仅选中节点不算修改。
+  useEffect(() => {
+    if (!flowSnapshotRef.current) return;
+    const current = JSON.stringify({
+      nodes: nodes.map((node) => ({
+        id: node.id,
+        componentCode: String(node.data.code),
+        x: node.position.x,
+        y: node.position.y,
+        status: (node.data.status as FlowCanvasNode['status']) ?? (node.data.isConfigured ? 'complete' : 'not_started'),
+        config: node.data.config as Record<string, unknown> | undefined,
+      })),
+      edges: edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, data: edge.data as Record<string, unknown> | undefined })),
+    });
+    setFlowDirty(current !== flowSnapshotRef.current);
+  }, [nodes, edges]);
 
   const handleAddComponent = useCallback((code: string) => {
     const info = componentByName(code);
@@ -2337,12 +2362,22 @@ export default function FlowEditorPage() {
     setShowUnsavedModal(false);
   };
 
+  // 退出画布：无修改直接退出；有修改才弹确认，由用户决定保存草稿或直接离开。
   const handleBack = () => {
-    saveDraft(false);
+    if (!flowDirty) {
+      performNavigation();
+      return;
+    }
     setShowUnsavedModal(true);
   };
 
-  const confirmLeave = () => {
+  const leaveWithoutSaving = () => {
+    setShowUnsavedModal(false);
+    performNavigation();
+  };
+
+  const saveDraftAndLeave = () => {
+    saveDraft();
     setShowUnsavedModal(false);
     performNavigation();
   };
@@ -2689,6 +2724,9 @@ export default function FlowEditorPage() {
           { label: 'spi.request.reference', value: 'spi.request.reference', type: 'String' },
           // Demo 造数：SPI 侧的 Boolean 字段，用于验证「运算符固定 =、左右值操作类隐藏、右值 True/False」的退化形态。
           { label: 'spi.request.needNotify', value: 'spi.request.needNotify', type: 'Boolean' },
+          // Demo 造数：数组下字段，用于验证 condition 左侧/右侧选中时弹出「选择数组元素」（无 *）。
+          { label: 'spi.request.subOrderList._items.feature.featureValue', value: 'spi.request.subOrderList._items.feature.featureValue', type: 'String' },
+          { label: 'spi.request.subOrderList._items.result.status', value: 'spi.request.subOrderList._items.result.status', type: 'String' },
           ...mockOrderVars.map((item: any) => ({ label: item.name, value: item.name, type: 'String' })),
         ]}
         globalVariableOptions={(globalVariables.length > 0 ? globalVariables : [{ id: 'seed_country', name: 'country', value: 'NG' }])
@@ -2830,21 +2868,22 @@ export default function FlowEditorPage() {
       />}
       </Suspense>
 
-      {/* Unsaved Changes Warning Modal */}
+      {/* Unsaved Changes Warning Modal：仅在有修改时出现 */}
       <Modal
-        title="Draft Saved"
+        title="Unsaved Changes"
         open={showUnsavedModal}
         onCancel={closeUnsavedModal}
         footer={[
           <Button key="cancelExit" onClick={closeUnsavedModal}>
             Cancel
           </Button>,
-          <Button key="confirmExit" type="primary" onClick={confirmLeave}>
-            Leave
+          <Button key="saveDraftExit" onClick={saveDraftAndLeave}>Save Draft &amp; Leave</Button>,
+          <Button key="leaveWithoutSaving" danger onClick={leaveWithoutSaving}>
+            Leave without Saving
           </Button>,
         ]}
       >
-        <p>Your changes have been saved as a draft. Leave this page?</p>
+        <p>This flow has unsaved changes. Save them as a draft, or leave without saving.</p>
       </Modal>
     </div>
   );

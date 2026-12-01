@@ -5,6 +5,7 @@ import BodySchemaMappingEditor, { type BodySchemaNode } from './BodySchemaMappin
 import { mappingOperationOptions } from './mappingOperationOptions';
 import { validateOperationConfigs } from './operationConfigs';
 import EndpointPathVariablesReference from './EndpointPathVariablesReference';
+import { bodyNodesToCascader, rowsToCascader, SecurityFieldSelector } from './SecurityFieldSelector';
 
 const { Text } = Typography;
 const types = ['String', 'Integer', 'Long', 'Boolean', 'Object', 'Array'].map((value) => ({ label: value, value }));
@@ -34,7 +35,17 @@ export default function InboundPreprocessDrawer({ open, readOnly, initialValues,
   const [form] = Form.useForm();
   const [, force] = useState(0);
   const watchedValues = Form.useWatch([], form) ?? {};
-  const initialFormValues = { requestMessageFormat: 'JSON', ...initialValues, decryptEnabled: initialValues.decryptEnabled ?? false };
+  const initialFormValues = {
+    requestMessageFormat: 'JSON',
+    ...initialValues,
+    decryptEnabled: initialValues.decryptEnabled ?? false,
+    // Security 目标字段与 http 同构：位置 + 字段级联（级联值为路径数组），旧配置的字符串路径拆段兼容。
+    encryptedField: Array.isArray(initialValues.encryptedField)
+      ? initialValues.encryptedField
+      : typeof initialValues.encryptedField === 'string' && initialValues.encryptedField
+        ? initialValues.encryptedField.split('.')
+        : undefined,
+  };
   const allValues = { ...initialFormValues, ...form.getFieldsValue(true), ...watchedValues } as Record<string, any>;
   const format = allValues.requestMessageFormat ?? 'JSON';
   const decryptionEnabled = Boolean(allValues.decryptEnabled);
@@ -67,7 +78,21 @@ export default function InboundPreprocessDrawer({ open, readOnly, initialValues,
           { key: 'params', label: tabLabel('Params', state('params')), children: <Form.Item name="preprocessQueryFields" initialValue={[]}><FlatFieldMappingEditor schemaOnly fixedFieldType="String" title="Query Parameters" addLabel="Add Parameter" fieldPlaceholder="Parameter name" sourceOptions={[]} dataTypeOptions={flatTypes} operationOptions={mappingOperationOptions} readOnly={readOnly} /></Form.Item> },
           { key: 'headers', label: tabLabel('Headers', state('headers')), children: <Form.Item name="preprocessHeaderFields" initialValue={[]}><FlatFieldMappingEditor schemaOnly fixedFieldType="String" title="Request Headers" addLabel="Add Header" fieldPlaceholder="Header name" sourceOptions={[]} dataTypeOptions={flatTypes} operationOptions={mappingOperationOptions} readOnly={readOnly} /></Form.Item> },
           { key: 'body', label: tabLabel('Body', state('body')), children: <Form.Item name="preprocessBodyFields" initialValue={[]}><BodySchemaMappingEditor schemaOnly sourceOptions={[]} dataTypeOptions={types} operationOptions={mappingOperationOptions} readOnly={readOnly} /></Form.Item> },
-          { key: 'security', label: tabLabel('Security', state('security')), children: <Card size="small"><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><Space><Form.Item name="decryptEnabled" valuePropName="checked" noStyle><Switch size="small" /></Form.Item><Text strong>Decryption</Text></Space></div>{decryptionEnabled ? <div style={{ marginTop: 14 }}><Form.Item name="decryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item><Form.Item name="encryptedField" label="Encrypted Field" rules={[{ required: true }]}><Input placeholder="Request header or body field path" /></Form.Item><Form.Item name="decryptionSourceFields" label="Decryption Source Fields"><Select mode="multiple" options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body'].map((value) => ({ value }))} /></Form.Item>{decryptionAlgorithm === 'Custom' && <Form.Item name="decryptionScript" label="Custom Script" rules={[{ required: true }]}><Input.TextArea rows={12} style={{ fontFamily: 'monospace', background: '#1f1f1f', color: '#f5f5f5' }} /></Form.Item>}</div> : <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>Enable when capability matching requires decrypted fields.</Text>}</Card> },
+          { key: 'security', label: tabLabel('Security', state('security')), children: <Card size="small"><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><Space><Form.Item name="decryptEnabled" valuePropName="checked" noStyle><Switch size="small" /></Form.Item><Text strong>Decryption</Text></Space></div>{decryptionEnabled ? <div style={{ marginTop: 14 }}><Form.Item name="decryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item>{/* 加密字段：位置下拉（Header / Body）+ 该位置下的字段级联，数组下元素另需声明下标（与 http Security 一致）。 */}<SecurityFieldSelector
+            fieldName="encryptedField"
+            label="Encrypted Field"
+            locationName="encryptedFieldLocation"
+            locationLabel="Encrypted Field Location"
+            locations={[{ label: 'Request Header', value: 'header' }, { label: 'Request Body', value: 'body' }]}
+            locationValue={allValues.encryptedFieldLocation}
+            fieldValue={Array.isArray(allValues.encryptedField) ? allValues.encryptedField : undefined}
+            elementChoice={allValues.encryptedFieldElement}
+            elementIndex={allValues.encryptedFieldElementIndex}
+            options={allValues.encryptedFieldLocation === 'header' ? rowsToCascader(allValues.preprocessHeaderFields as Array<{ name?: string }>) : allValues.encryptedFieldLocation === 'body' ? bodyNodesToCascader(allValues.preprocessBodyFields as BodySchemaNode[]) : []}
+            readOnly={readOnly}
+            onChangeField={(path) => form.setFieldValue('encryptedField', path)}
+            onChangeElement={(choice, index) => form.setFieldsValue({ encryptedFieldElement: choice, encryptedFieldElementIndex: choice === 'custom' ? index : undefined })}
+          /><Form.Item name="decryptionSourceFields" label="Decryption Source Fields"><Select mode="multiple" options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body'].map((value) => ({ value }))} /></Form.Item>{decryptionAlgorithm === 'Custom' && <Form.Item name="decryptionScript" label="Custom Script" rules={[{ required: true }]}><Input.TextArea rows={12} style={{ fontFamily: 'monospace', background: '#1f1f1f', color: '#f5f5f5' }} /></Form.Item>}</div> : <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>Enable when capability matching requires decrypted fields.</Text>}</Card> },
         ]} />
       </Form>
     </ConfigProvider>

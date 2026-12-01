@@ -61,6 +61,11 @@ const CONFIG_SPI: SpiDefinition = {
     { name: 'requestReference', type: 'String', description: '关联请求单号', depth: 1 },
     { name: 'sessionId', type: 'String', description: '会话ID', depth: 1 },
     { name: 'extraRequest', type: 'Object' },
+    // Demo 造数：extraRequest 下 Array<Object>（Field Mapping 与 Body 的数组验收数据）。
+    { name: 'anArrayTest', type: 'Array', description: '数组对象测试', depth: 1, extension: true },
+    { name: '_items', type: 'Object', depth: 2, extension: true },
+    { name: 'bNo', type: 'String', description: '数组元素编号', depth: 3, required: true, extension: true },
+    { name: 'amount', type: 'BigDecimal', description: '数组元素金额', depth: 3, extension: true },
     { name: 'mobileNumber', type: 'String', description: '手机号码', depth: 1, required: true, extension: true },
     { name: 'content', type: 'String', description: '消息内容', depth: 1, required: true, extension: true },
   ],
@@ -90,6 +95,11 @@ const CONFIG_SPI: SpiDefinition = {
     { name: 'channelResponseCode', type: 'String', description: '渠道响应码', depth: 1 },
     { name: 'channelResponseMsg', type: 'String', description: '渠道响应信息', depth: 1 },
     { name: 'extraResponse', type: 'Object' },
+    // Demo 造数：extraResponse 下 Array<Object>。
+    { name: 'anArrayTest', type: 'Array', description: '数组对象测试', depth: 1, extension: true },
+    { name: '_items', type: 'Object', depth: 2, extension: true },
+    { name: 'bNo', type: 'String', description: '数组元素编号', depth: 3, required: true, extension: true },
+    { name: 'amount', type: 'BigDecimal', description: '数组元素金额', depth: 3, extension: true },
     { name: 'sender', type: 'String', description: '发送人', depth: 1, required: true, extension: true },
     { name: 'sendTime', type: 'String', description: '发送时间', depth: 1, required: true, extension: true },
     { name: 'deliveryTime', type: 'String', description: '送达时间', depth: 1, required: true, extension: true },
@@ -329,15 +339,17 @@ export function getDefaultSpiMappingSchema(businessType: string, ability: string
   if (spiType === 'code') return { request: [] as SpiFieldNode[], response: [] as SpiFieldNode[] };
   const profile = getDemoProfile(businessType, ability, action);
   const subOrderEnabled = isSubOrderModeEnabled(businessType, ability);
+  // Field Mapping 需要展示并配置 extraRequest / extraResponse 下的业务字段（生产口径），
+  // 因此这里保留 extension 字段，不再做 withoutBusinessFields 裁剪。
   return {
-    request: withoutBusinessFields(fieldsToTree([
+    request: fieldsToTree([
       ...CONFIG_SPI.request.slice(0, -2), ...profile.request,
       ...(subOrderEnabled ? SUB_ORDER_REQUEST_FIELDS : []),
-    ])),
-    response: withoutBusinessFields(fieldsToTree([
+    ]),
+    response: fieldsToTree([
       ...CONFIG_SPI.response.slice(0, -3), ...profile.response,
       ...(subOrderEnabled ? SUB_ORDER_RESPONSE_FIELDS : []),
-    ])),
+    ]),
   };
 }
 

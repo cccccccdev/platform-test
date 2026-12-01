@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Breadcrumb, Button, Checkbox, Select, Tag, Typography } from 'antd';
-import { ArrowRightOutlined, LeftOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, LeftOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { serviceApiRequestFields, serviceApiResponseFields } from './serviceApiReferenceData';
 import { fieldsToTree, type SpiFieldNode } from './capability/spiSchemaModel';
 import { getDefaultSpiMappingSchema } from './capability/CapabilitySpiPage';
 import { canDeployField, type DeployEnvironment } from './serviceApiLimitModel';
+// 数组元素实例声明复用渠道侧的通用弹窗（仅 demo 交互还原）。
+import { ArrayElementModal, resolveArrayElementPath, type ArrayElementChoice } from '../channel-integration/ArrayElementSelect';
 import { defaultApiMapping, deployMapping, flattenMappingFields, submitMapping, type MappingField, type SavedMapping } from './serviceFieldMappingModel';
 import { getDemoReturnUrl } from './demoNavigation';
 import './ServiceFieldMappingPage.css';
@@ -18,6 +20,11 @@ type Mode = 'view' | 'config' | 'deploy';
 type Tab = 'config' | 'code';
 type Direction = 'request' | 'response';
 interface SavedSchema { request?: SpiFieldNode[]; response?: SpiFieldNode[]; }
+/** SPI 侧 Array 字段的元素实例声明（`_items[*]` 或固定下标）。 */
+type ArrayInstance = { id: string; choice: 'all' | 'custom'; index?: number };
+type MappingRow = MappingField & { extension: boolean; configurable?: boolean; arrayKey?: string; instanceId?: string };
+/** Array 字段默认带出一个 `[*]` 元素行（生产口径）。 */
+const DEFAULT_INSTANCES: ArrayInstance[] = [{ id: 'default_all', choice: 'all' }];
 
 function readRecord<T>(key: string): Record<string, T> {
   try { return JSON.parse(localStorage.getItem(key) || '{}') as Record<string, T>; }
@@ -39,6 +46,11 @@ export default function ServiceFieldMappingPage() {
   const [dirtyKeys, setDirtyKeys] = useState<Set<string>>(new Set());
   const [environment, setEnvironment] = useState<DeployEnvironment>();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  // SPI 侧 Array 字段的元素实例（`_items[*]` 或固定下标），与 http Body 的实例声明同口径。
+  const [arrayInstances, setArrayInstances] = useState<Record<string, ArrayInstance[]>>({});
+  const [instanceModal, setInstanceModal] = useState<{ key: string; choice: ArrayElementChoice; index: number } | null>(null);
+  // API 侧数组元素：SPI 行是固定下标时，选到 API 数组元素需声明取第几个。
+  const [apiElementModal, setApiElementModal] = useState<{ key: string; path: string; choice: ArrayElementChoice; index: number } | null>(null);
   const businessType = searchParams.get('bt') || '';
   const service = searchParams.get('service') || '';
   const ability = searchParams.get('ability') || '';
@@ -60,27 +72,106 @@ export default function ServiceFieldMappingPage() {
     request: Array.isArray(savedSpi?.request) ? savedSpi.request : defaultSpi.request,
     response: Array.isArray(savedSpi?.response) ? savedSpi.response : defaultSpi.response,
   };
+  /**
+   * Demo 兜底：已保存的 API 字段配置可能来自更早的演示（例如只有 extraRequest.test.*），
+   * 这里在 extraRequest / extraResponse 下补一套 Array<Object> 演示字段，保证数组验收数据始终可见。
+   */
+  const ensureArrayDemo = (nodes: SpiFieldNode[], rootName: 'extraRequest' | 'extraResponse'): SpiFieldNode[] => {
+    const root = nodes.find((node) => node.name === rootName);
+    if (!root || (root.children ?? []).some((child) => child.name === 'anArrayTest')) return nodes;
+    const arrayNode: SpiFieldNode = {
+      id: `${root.id}.anArrayTest`,
+      name: 'anArrayTest',
+      type: 'Array',
+      description: '数组对象测试',
+      required: false,
+      extension: true,
+      children: [{
+        id: `${root.id}.anArrayTest._items`,
+        name: '_items',
+        type: 'Object',
+        description: '',
+        required: false,
+        extension: true,
+        children: [
+          { id: `${root.id}.anArrayTest._items.bNo`, name: 'bNo', type: 'String', description: '数组元素编号', required: false, extension: true, children: [] },
+          { id: `${root.id}.anArrayTest._items.amount`, name: 'amount', type: 'BigDecimal', description: '数组元素金额', required: false, extension: true, children: [] },
+        ],
+      }],
+    };
+    return nodes.map((node) => node === root ? { ...node, children: [...(node.children ?? []), arrayNode] } : node);
+  };
+  const apiTreesWithDemo = {
+    request: ensureArrayDemo(apiTrees.request, 'extraRequest'),
+    response: ensureArrayDemo(apiTrees.response, 'extraResponse'),
+  };
   const apiFields = {
-    request: flattenMappingFields(apiTrees.request, 'request'),
-    response: flattenMappingFields(apiTrees.response, 'response'),
+    request: flattenMappingFields(apiTreesWithDemo.request, 'request'),
+    response: flattenMappingFields(apiTreesWithDemo.response, 'response'),
   };
-  const spiFields = {
-    request: flattenMappingFields(spiTrees.request, 'request'),
-    response: flattenMappingFields(spiTrees.response, 'response'),
-  };
-  const leafFields = [...spiFields.request, ...spiFields.response].filter((field) => field.leaf);
+  /** 在扁平字段基础上展开 Array 元素实例行：实例化后隐藏模板 `_items` 行，改为 `_items[*]` / `_items[n]`。 */
+  const buildRows = (nodes: SpiFieldNode[], direction: Direction, parent = '', depth = 0): MappingRow[] =>
+    nodes.flatMap((node) => {
+      const path = parent ? `${parent}.${node.name}` : node.name;
+      const key = `${direction}:${path}`;
+      const extension = Boolean(node.extension) || parent.startsWith('extraRequest') || parent.startsWith('extraResponse');
+      const container = node.type === 'Object' || node.type === 'Array';
+      const row: MappingRow = { key, path, type: node.type, depth, extension, leaf: !container, configurable: extension && !container };
+      if (node.type === 'Array') {
+        const list = arrayInstances[key] ?? DEFAULT_INSTANCES;
+        if (list.length === 0) return [row];
+        // demo 的 Array 可能没有 `_items` 子节点：按编辑器默认口径补一个 String 元素。
+        const items: SpiFieldNode = (node.children ?? []).find((child) => child.name === '_items')
+          ?? { id: `${node.id}._items`, name: '_items', type: 'String', description: '', required: false, extension: true, children: [] };
+        const instanceRows = list.flatMap((instance) => {
+          const base = `${path}._items${instance.choice === 'all' ? '[*]' : `[${instance.index ?? 0}]`}`;
+          const itemsContainer = items.type === 'Object' || items.type === 'Array';
+          const instanceRow: MappingRow = { key: `${direction}:${base}`, path: base, type: items.type, depth: depth + 1, extension: true, leaf: !itemsContainer, configurable: !itemsContainer, arrayKey: key, instanceId: instance.id };
+          return [instanceRow, ...(itemsContainer ? buildRows(items.children ?? [], direction, base, depth + 2) : [])];
+        });
+        return [row, ...instanceRows];
+      }
+      return [row, ...buildRows(node.children ?? [], direction, path, depth + 1)];
+    });
+  const spiRows = { request: buildRows(spiTrees.request, 'request'), response: buildRows(spiTrees.response, 'response') };
+  const leafFields = [...spiRows.request, ...spiRows.response].filter((field) => field.leaf);
   const mappedPath = (field: MappingField, direction: Direction) =>
     mode === 'config' ? draft[field.key] || '' : saved?.fields[field.key]?.apiPath ?? defaultApiMapping(field, apiFields[direction]);
   const persist = (next: Record<string, SavedMapping>) => { setStore(next); localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify(next)); };
   const beginConfig = () => {
     setDraft(Object.fromEntries((['request', 'response'] as Direction[]).flatMap((direction) =>
-      spiFields[direction].filter((field) => field.leaf).map((field) => [field.key, saved?.fields[field.key]?.apiPath ?? defaultApiMapping(field, apiFields[direction])]))));
+      spiRows[direction].filter((field) => field.leaf).map((field) => [field.key, saved?.fields[field.key]?.apiPath ?? defaultApiMapping(field, apiFields[direction])]))));
     setDirtyKeys(new Set());
     setMode('config');
   };
   const updateApiPath = (key: string, path: string) => {
     setDraft((current) => ({ ...current, [key]: path }));
     setDirtyKeys((current) => new Set(current).add(key));
+  };
+  /** 取路径里最深一层 `_items` 的方括号取值（`[*]` / `[No.2]` / `[0]`）。 */
+  const elementSuffix = (path: string): string | undefined => {
+    const index = path.lastIndexOf('._items[');
+    if (index < 0) return undefined;
+    const close = path.indexOf(']', index);
+    return close < 0 ? undefined : path.slice(index + '._items'.length, close + 1);
+  };
+  /** 从已存路径里解析 No.n（1 基）→ 0 基下标。 */
+  const elementNoOf = (path: string): number | undefined => {
+    const matched = path.match(/\[No\.(\d+)\]/);
+    return matched ? Math.max(2, Number(matched[1])) - 1 : undefined;
+  };
+  /**
+   * 选择 API 字段：若选到 API 数组元素，
+   * - SPI 行是 `[*]` → API 侧同样按 `[*]` 逐元素（不弹窗）；
+   * - SPI 行是固定下标 → 弹窗声明 API 取哪个元素（与 http 组件同口径）。
+   */
+  const selectApiPath = (field: MappingRow, path: string | undefined) => {
+    if (!path) return updateApiPath(field.key, '');
+    if (!path.includes('_items')) return updateApiPath(field.key, path);
+    const spiSuffix = elementSuffix(field.path);
+    if (spiSuffix === '[*]') return updateApiPath(field.key, resolveArrayElementPath(path, 'all'));
+    const previousNo = elementNoOf(draft[field.key] ?? saved?.fields[field.key]?.apiPath ?? '');
+    setApiElementModal({ key: field.key, path, choice: previousNo ? 'custom' : 'first', index: previousNo ?? 0 });
   };
   const submitConfig = () => {
     if (!leafFields.length || (saved?.submitted && !dirtyKeys.size)) return;
@@ -100,9 +191,51 @@ export default function ServiceFieldMappingPage() {
       return next;
     });
   };
+  /** Array 元素实例：新增（默认下一个固定下标，也可选 `*`）/ 删除。 */
+  const openInstanceModal = (direction: Direction, field: MappingRow) => {
+    const key = `${direction}:${field.path}`;
+    const list = arrayInstances[key] ?? DEFAULT_INSTANCES;
+    const nextIndex = list.filter((item) => item.choice === 'custom').reduce((max, item) => Math.max(max, item.index ?? 0), -1) + 1;
+    setInstanceModal({ key, choice: 'custom', index: nextIndex });
+  };
+  /**
+   * 元素实例新增：
+   * - api → spi（request）：`[*]` 与 `[i]` 互斥——加 `[*]` 清掉固定下标，加固定下标清掉 `[*]`；
+   * - spi → api（response）：`[*]` 与 `[i]` 可共存。
+   */
+  const addInstance = (key: string, choice: 'all' | 'custom', index?: number) => {
+    const requestSide = key.startsWith('request:');
+    setArrayInstances((current) => {
+      const list = [...(current[key] ?? DEFAULT_INSTANCES)];
+      if (choice === 'all') {
+        if (list.some((item) => item.choice === 'all')) return current;
+        const keptAll = requestSide ? [] : list;
+        return { ...current, [key]: [...keptAll, { id: `all_${Date.now()}`, choice: 'all' }] };
+      }
+      const next = typeof index === 'number' && index >= 0 ? index : 0;
+      if (list.some((item) => item.choice === 'custom' && item.index === next)) return current;
+      const kept = requestSide ? list.filter((item) => item.choice !== 'all') : list;
+      return { ...current, [key]: [...kept, { id: `idx_${next}_${Date.now()}`, choice: 'custom', index: next }] };
+    });
+  };
+  const removeInstance = (direction: Direction, field: MappingRow) => {
+    const key = `${direction}:${field.path}`;
+    const arrayKey = field.arrayKey as string;
+    setArrayInstances((current) => {
+      const list = (current[arrayKey] ?? DEFAULT_INSTANCES).filter((item) => item.id !== field.instanceId);
+      return { ...current, [arrayKey]: list };
+    });
+    // 同步清掉该实例下已填写的映射草稿。
+    setDraft((current) => {
+      const next = { ...current };
+      Object.keys(next).forEach((draftKey) => { if (draftKey === key || draftKey.startsWith(`${key}.`)) delete next[draftKey]; });
+      return next;
+    });
+  };
+
   const renderSection = (direction: Direction) => {
     const request = direction === 'request';
-    const fields = spiFields[direction];
+    const fields = spiRows[direction];
     const eligible = fields.filter((field) => field.leaf && canDeployField(saved?.fields[field.key]?.status, environment)).map((field) => field.key);
     return <section className="field-mapping-section" key={direction}>
       <Title level={5}><span className="field-mapping-marker" />{request ? 'Request (API TO SPI)' : 'Response (SPI TO API)'}</Title>
@@ -120,9 +253,19 @@ export default function ServiceFieldMappingPage() {
           const eligibleForDeploy = field.leaf && canDeployField(state?.status, environment);
           const apiOptions = apiFields[direction].filter((candidate) => candidate.leaf && candidate.type === field.type)
             .map((candidate) => ({ value: candidate.path, label: candidate.path }));
-          const spiName = <div className="field-mapping-fixed" title={field.path} style={{ paddingLeft: field.depth * 16 }}>{field.path}</div>;
+          const canManageArray = mode === 'config' && field.type === 'Array' && field.extension && !field.instanceId;
+          const spiName = <div className="field-mapping-fixed" title={field.path} style={{ paddingLeft: field.depth * 16, display: 'flex', alignItems: 'center', gap: 2 }}>
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{field.path}</span>
+            {canManageArray && <Button type="text" size="small" aria-label={`Add element row for ${field.path}`} icon={<PlusOutlined />} onClick={() => openInstanceModal(direction, field)} />}
+            {field.instanceId && mode === 'config' && <Button type="text" size="small" danger aria-label={`Remove element row for ${field.path}`} icon={<MinusOutlined />} onClick={() => removeInstance(direction, field)} />}
+          </div>;
           const spiType = <div className="field-mapping-fixed">{field.type}</div>;
-          const apiName = field.leaf ? <Select value={apiPath || undefined} options={apiOptions} showSearch optionFilterProp="label" allowClear placeholder={mode === 'config' ? 'Select API field' : '—'} disabled={mode !== 'config'} onChange={(path: string | undefined) => updateApiPath(field.key, path || '')} aria-label={`API field for ${field.path}`} /> : <span />;
+          // 生产口径：只有 extraRequest / extraResponse 下的字段可配置，其余为只读展示。
+          const apiName = field.leaf
+            ? (field.configurable
+                ? <Select value={apiPath || undefined} options={apiOptions} showSearch optionFilterProp="label" allowClear placeholder={mode === 'config' ? 'Select API field' : '—'} disabled={mode !== 'config'} onChange={(path: string | undefined) => selectApiPath(field, path)} aria-label={`API field for ${field.path}`} />
+                : <div className="field-mapping-fixed" title={apiPath}>{apiPath || '—'}</div>)
+            : <span />;
           const apiType = field.leaf ? <div className="field-mapping-fixed">{apiField?.type || '—'}</div> : <span />;
           const status = state?.status;
           return <div className={`field-mapping-grid field-mapping-row${mode === 'config' ? ' is-config' : ''}${mode === 'deploy' ? ' is-deploy' : ''}${!field.leaf ? ' object-row' : ''}`} key={field.key}>
@@ -169,5 +312,41 @@ export default function ServiceFieldMappingPage() {
       </> : <div className="field-mapping-code-placeholder"><Text strong>Code mapping</Text><Text type="secondary">Code-based field mapping is retained as a separate implementation mode. Configuration details are not included in this demo.</Text></div>}
     </main>
     {mode !== 'view' && <div className="field-mapping-footer"><Button onClick={cancel}>Cancel</Button><Button type="primary" disabled={mode === 'config' ? !leafFields.length || Boolean(saved?.submitted && !dirtyKeys.size) : !environment || !selectedKeys.size} onClick={mode === 'config' ? submitConfig : submitDeploy}>Submit</Button></div>}
+    {/* SPI 行是固定下标时，API 数组元素需声明取第几个（First / Last / No.n）。 */}
+    <ArrayElementModal
+      open={apiElementModal !== null}
+      path={apiElementModal?.path ?? ''}
+      allowAll={false}
+      targetHint={false}
+      initialChoice={apiElementModal?.choice}
+      initialIndex={apiElementModal?.index}
+      onCancel={() => setApiElementModal(null)}
+      onConfirm={(choice, index) => {
+        if (apiElementModal) {
+          const resolved = choice === 'custom'
+            ? resolveArrayElementPath(apiElementModal.path, 'custom', typeof index === 'number' ? index : 0)
+            : resolveArrayElementPath(apiElementModal.path, choice);
+          updateApiPath(apiElementModal.key, resolved);
+        }
+        setApiElementModal(null);
+      }}
+    />
+    {/* SPI Array 字段的元素实例声明（`*` / 固定下标）。 */}
+    <ArrayElementModal
+      open={instanceModal !== null}
+      path={instanceModal ? instanceModal.key.split(':').slice(1).join(':') : ''}
+      allowAll={false}
+      targetHint={false}
+      choices={['all', 'custom']}
+      numbering="index"
+      hint="(*) maps every element one-to-one. A fixed index adds one element row that you can map separately."
+      initialChoice={instanceModal?.choice}
+      initialIndex={instanceModal?.index}
+      onCancel={() => setInstanceModal(null)}
+      onConfirm={(choice, index) => {
+        if (instanceModal) addInstance(instanceModal.key, choice === 'custom' ? 'custom' : 'all', index);
+        setInstanceModal(null);
+      }}
+    />
   </div>;
 }

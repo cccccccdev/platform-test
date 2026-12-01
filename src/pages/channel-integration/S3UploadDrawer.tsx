@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Card, Cascader, Drawer, Empty, Form, Input, Radio, Select, Space, Tabs, Tag, Typography } from 'antd';
 import GroovyScriptEditor, { groovyScriptTemplate } from './GroovyScriptEditor';
 import PathVariableMappingEditor from './PathVariableMappingEditor';
+import { ArrayElementModal, ArrayPathPreview, pathUnderArray, type FixedArrayElement } from './ArrayElementSelect';
 import { mappingOperationOptions } from './mappingOperationOptions';
 import { useChannelScopeStore } from './channelScopeStore';
 import {
@@ -39,7 +40,7 @@ def execute(param) {
 }
 
 execute(param);`;
-type Mapping = { mode?: 'context' | 'constant' | 'global'; value?: string };
+type Mapping = { mode?: 'context' | 'constant' | 'global'; value?: string; elementChoice?: FixedArrayElement; elementIndex?: number };
 /** 对象键变量：与 http 的 Path Vars 同构，便于复用同一张表格。 */
 type KeyMapping = { source?: string[]; operation?: string[]; operationConfig?: unknown };
 type Config = {
@@ -96,6 +97,8 @@ function normalizeKeyMappings(
 export default function S3UploadDrawer({ open, channelCode, initialValues = {}, readOnly = false, onClose, onSave }: Props) {
   const [form] = Form.useForm<Config>();
   const [activeTab, setActiveTab] = useState('credential');
+  // File Configuration：选中位于 Array 下的 context 字段（路径含 _items）→ 弹窗声明取哪个元素（不含 `*`）。
+  const [fileArrayModal, setFileArrayModal] = useState<{ field: 'sourceUrl' | 'fileRef'; path: string; choice: FixedArrayElement; index: number } | null>(null);
   const store = useChannelScopeStore();
   const endpoints = store.outboundEndpointsByChannel[channelCode] ?? [];
   const globals = store.globalVariablesByChannel[channelCode] ?? [];
@@ -146,6 +149,25 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
     form.setFieldValue([...name, 'mode'], leaf.startsWith('global.') ? 'global' : 'context');
     form.setFieldValue([...name, 'value'], leaf);
     void form.validateFields([[...name, 'value']]).catch(() => undefined);
+    // 数组下元素 → 弹窗声明下标；非数组字段清掉旧声明。
+    if (pathUnderArray(leaf)) {
+      const current = (form.getFieldValue(name) ?? {}) as Mapping;
+      setFileArrayModal({ field: 'sourceUrl', path: leaf, choice: current.elementChoice ?? 'custom', index: typeof current.elementIndex === 'number' && current.elementIndex >= 0 ? current.elementIndex : 0 });
+    } else {
+      form.setFieldValue(['file', 'sourceUrl', 'elementChoice'], undefined);
+      form.setFieldValue(['file', 'sourceUrl', 'elementIndex'], undefined);
+    }
+  };
+  /** 级联下方的方括号预览 + Change 入口（仅数组下字段显示）。直接读 form 实时值，避免 watch 快照滞后。 */
+  const elementHint = (field: 'sourceUrl' | 'fileRef', leaf: string | undefined) => {
+    if (!leaf || !pathUnderArray(leaf)) return null;
+    const mapping = (form.getFieldValue(['file', field]) ?? {}) as Mapping;
+    return <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+      <ArrayPathPreview path={leaf} choice={mapping.elementChoice ?? 'custom'} index={mapping.elementIndex} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
+      <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }} disabled={readOnly} onClick={() => setFileArrayModal({ field, path: leaf, choice: mapping.elementChoice ?? 'custom', index: typeof mapping.elementIndex === 'number' && mapping.elementIndex >= 0 ? mapping.elementIndex : 0 })}>
+        {mapping.elementChoice ? 'Change' : 'Select element'}
+      </Button>
+    </div>;
   };
   const mappingEditor = (name: ['file', 'sourceUrl'], label: string) => <Card size="small" title={label} style={{ marginBottom: 10 }}>
     <Space align="start" style={{ display: 'flex', flexWrap: 'wrap' }}>
@@ -158,16 +180,19 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
           </Form.Item>;
         }
         return <>
-          <Cascader
-            aria-label={label}
-            value={toCascadeValue(form.getFieldValue([...name]) as Mapping | undefined)}
-            options={cascaderOptions}
-            placeholder="Select source value"
-            expandTrigger="click"
-            showSearch
-            style={{ minWidth: 420 }}
-            onChange={(path) => selectCascadeValue(name, path)}
-          />
+          <div style={{ minWidth: 420 }}>
+            <Cascader
+              aria-label={label}
+              value={toCascadeValue(form.getFieldValue([...name]) as Mapping | undefined)}
+              options={cascaderOptions}
+              placeholder="Select source value"
+              expandTrigger="click"
+              showSearch
+              style={{ minWidth: 420 }}
+              onChange={(path) => selectCascadeValue(name, path)}
+            />
+            {elementHint('sourceUrl', (form.getFieldValue([...name]) as Mapping | undefined)?.value)}
+          </div>
           <Form.Item name={[...name, 'value']} hidden rules={[
             { required: true, message: `Select ${label.toLowerCase()}` },
             { validator: async (_, value: string) => {
@@ -191,10 +216,10 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
     }
     if (!endpoint || !endpointValid) return;
     onSave({ component: 'uploadToS3', configVersion: 8, endpointId: endpoint.id, endpointVersion: endpoint.version,
-      method: endpoint.method, protocol: endpoint.protocol, s3: { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField, sessionTokenField: data.s3?.sessionTokenField, encryption: data.s3?.encryption }, file: {
+      method: endpoint.method, protocol: endpoint.protocol, s3: { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField, sessionTokenField: data.s3?.sessionTokenField, encryption: data.s3?.encryption },       file: {
         sourceType: data.file?.sourceType ?? 'url',
         ...(data.file?.sourceType === 'file'
-          ? { fileRef: { mode: 'context', value: data.file.fileRef?.value } }
+          ? { fileRef: { mode: 'context' as const, value: data.file.fileRef?.value, elementChoice: data.file.fileRef?.elementChoice, elementIndex: data.file.fileRef?.elementIndex } }
           : { sourceUrl: data.file?.sourceUrl }),
         contentType: data.file?.contentType,
       },
@@ -243,18 +268,31 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
           </Form.Item>
           {values.file?.sourceType === 'file' ? <Card size="small" title={<Space>Source file<Tag>File</Tag></Space>} style={{ marginBottom: 10 }}>
             <Form.Item label="Context field" extra="Reference a File-typed value produced by an earlier step. This is not a URL, file path or file name.">
-              <Cascader
-                aria-label="Source File context field"
-                value={values.file?.fileRef?.value ? findCascadePath(cascaderOptions, values.file.fileRef.value) : undefined}
-                options={cascaderOptions}
-                placeholder="Select a File context field"
-                expandTrigger="click"
-                showSearch
-                onChange={(path) => {
-                  form.setFieldValue(['file', 'fileRef', 'value'], path?.length ? String(path[path.length - 1]) : undefined);
-                  void form.validateFields([['file', 'fileRef', 'value']]).catch(() => undefined);
-                }}
-              />
+              <div>
+                <Cascader
+                  aria-label="Source File context field"
+                  value={values.file?.fileRef?.value ? findCascadePath(cascaderOptions, values.file.fileRef.value) : undefined}
+                  options={cascaderOptions}
+                  placeholder="Select a File context field"
+                  expandTrigger="click"
+                  showSearch
+                  style={{ minWidth: 420 }}
+                  onChange={(path) => {
+                    const leaf = path?.length ? String(path[path.length - 1]) : undefined;
+                    form.setFieldValue(['file', 'fileRef', 'value'], leaf);
+                    void form.validateFields([['file', 'fileRef', 'value']]).catch(() => undefined);
+                    // 数组下元素 → 弹窗声明下标；非数组字段清掉旧声明。
+                    if (leaf && pathUnderArray(leaf)) {
+                      const current = (values.file?.fileRef ?? {}) as Mapping;
+                      setFileArrayModal({ field: 'fileRef', path: leaf, choice: current.elementChoice ?? 'custom', index: typeof current.elementIndex === 'number' && current.elementIndex >= 0 ? current.elementIndex : 0 });
+                    } else {
+                      form.setFieldValue(['file', 'fileRef', 'elementChoice'], undefined);
+                      form.setFieldValue(['file', 'fileRef', 'elementIndex'], undefined);
+                    }
+                  }}
+                />
+                {elementHint('fileRef', values.file?.fileRef?.value)}
+              </div>
               <Form.Item name={['file', 'fileRef', 'value']} hidden rules={[{ required: true, message: 'Select the File context field' }]}><Input /></Form.Item>
             </Form.Item>
           </Card> : <>
@@ -301,6 +339,23 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       </Card>
         </> },
       ]} />
+      {/* File Configuration 的数组元素声明弹窗（不含 `*`）：sourceUrl / fileRef 共用。 */}
+      <ArrayElementModal
+        open={fileArrayModal !== null}
+        path={fileArrayModal?.path ?? ''}
+        allowAll={false}
+        targetHint={false}
+        initialChoice={fileArrayModal?.choice}
+        initialIndex={fileArrayModal?.index}
+        onCancel={() => setFileArrayModal(null)}
+        onConfirm={(choice, index) => {
+          if (fileArrayModal) {
+            form.setFieldValue(['file', fileArrayModal.field, 'elementChoice'], choice);
+            form.setFieldValue(['file', fileArrayModal.field, 'elementIndex'], choice === 'custom' ? index : undefined);
+          }
+          setFileArrayModal(null);
+        }}
+      />
     </Form>
   </Drawer>;
 }

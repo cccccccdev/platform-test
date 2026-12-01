@@ -102,6 +102,26 @@ const evexinSendHttpCallConfig = {
   requestBody: [
     { id: 'evexin_body_content', name: 'content', type: 'String', required: true, sourceId: ['SPI Request', 'spi.request.content'], description: 'SMS content' },
     { id: 'evexin_body_to', name: 'to', type: 'String', required: true, sourceId: ['SPI Request', 'spi.request.mobileNumber'], operation: ['phone-number', 'remove-front-zero'], description: 'Recipient mobile number' },
+    {
+      id: 'evexin_body_recipients',
+      name: 'recipients',
+      type: 'Array',
+      required: true,
+      description: 'Recipient list from the SPI array field',
+      children: [{
+        id: 'evexin_body_recipients_item',
+        name: '_items',
+        type: 'Object',
+        required: true,
+        children: [
+          // 目标在数组下：source 也是数组元素 → 逐元素平移（默认 [*]）。
+          { id: 'evexin_body_recipients_number', name: 'number', type: 'String', required: true, sourceId: ['Context Fields', '_order', '_order.extraRequest', '_order.extraRequest.mobileNumberList', '_order.extraRequest.mobileNumberList._items'], sourceArrayElement: 'all', description: 'Recipient mobile number (element shift)' },
+          { id: 'evexin_body_recipients_tag', name: 'tag', type: 'String', required: false, sourceId: ['Generated Data', 'generated.uuid'], description: 'Per-recipient tag' },
+        ],
+      }],
+    },
+    // 目标是单值：source 取数组元素 → 弹窗选 First/Last/Custom，这里显式选了第一个元素。
+    { id: 'evexin_body_primary_recipient', name: 'primaryRecipient', type: 'String', required: false, sourceId: ['Context Fields', '_order', '_order.extraRequest', '_order.extraRequest.mobileNumberList', '_order.extraRequest.mobileNumberList._items'], sourceArrayElement: 'first', description: 'First recipient of the list' },
     { id: 'evexin_body_sender_code', name: 'senderCode', type: 'String', required: true, sourceId: ['Credentials', 'credential.senderCode'], description: 'Sender code' },
     { id: 'evexin_body_short_link', name: 'shortLinkReplaceFlag', type: 'String', required: true, sourceId: ['Credentials', 'credential.shortLinkReplaceFlag'], description: 'Short-link replacement flag' },
   ],
@@ -117,6 +137,26 @@ const evexinSendHttpCallConfig = {
         { id: 'evexin_res_data_msg_id', name: 'msgId', type: 'String', required: true, targetValue: 'spi.response.responseReference', description: 'Message id for callback matching' },
         { id: 'evexin_res_data_to', name: 'to', type: 'String', required: true, description: 'Recipient mobile number' },
         { id: 'evexin_res_data_status', name: 'status', type: 'String', required: true, description: 'PENDING or FAILED' },
+        {
+          id: 'evexin_res_data_results',
+          name: 'results',
+          type: 'Array',
+          required: false,
+          description: 'Per-recipient delivery result list',
+          children: [{
+            id: 'evexin_res_data_results_item',
+            name: '_items',
+            type: 'Object',
+            required: true,
+            children: [
+              // 左侧字段在数组下，右侧 TARGET FIELD 选到 SPI 数组元素（_items）→ 弹窗追加 `*`。
+              { id: 'evexin_res_data_results_ref', name: 'responseReference', type: 'String', required: false, targetValue: 'spi.response.subOrderList._items.identity.responseReference', targetArrayElement: 'all' as const, description: 'Element response reference (index shift to SPI subOrderList)' },
+              // 左侧字段在数组下，右侧选到普通单值字段 → 弹窗只有 first/last/custom。
+              { id: 'evexin_res_data_results_status', name: 'channelResponseCode', type: 'String', required: false, targetValue: 'spi.response.channelResponseCode', targetArrayElement: 'first' as const, description: 'First element response code becomes the order response code' },
+              { id: 'evexin_res_data_results_raw', name: 'rawStatus', type: 'String', required: false, description: 'Channel raw status per element' },
+            ],
+          }],
+        },
       ],
     },
   ],
@@ -165,12 +205,39 @@ const evexinQueryCanvasEdges = [
 
 const evexinSendCanvasNodes = [
   { id: 'evexin_out_1', componentCode: 'initOutboundFirstOrder', x: 320, y: 40, status: 'complete' as const },
-  { id: 'evexin_out_3', componentCode: 'http', x: 320, y: 150, status: 'complete' as const, config: evexinSendHttpCallConfig },
-  { id: 'evexin_out_4', componentCode: 'updateOutboundOrder', x: 320, y: 260, status: 'complete' as const, config: { targetSubState: 'SUBMITTED', failureSubState: 'FAILED' } },
+  // condition 节点：演示分支条件配置（点击 condition 出边打开 Configure Branch Conditions）。
+  { id: 'evexin_out_2', componentCode: 'condition', x: 320, y: 150, status: 'complete' as const },
+  { id: 'evexin_out_3', componentCode: 'http', x: 320, y: 270, status: 'complete' as const, config: evexinSendHttpCallConfig },
+  { id: 'evexin_out_4', componentCode: 'updateOutboundOrder', x: 320, y: 390, status: 'complete' as const, config: { targetSubState: 'SUBMITTED', failureSubState: 'FAILED' } },
 ];
 
 const evexinSendCanvasEdges = [
-  { id: 'evexin_out_e1', source: 'evexin_out_1', target: 'evexin_out_3' },
+  { id: 'evexin_out_e1', source: 'evexin_out_1', target: 'evexin_out_2' },
+  {
+    id: 'evexin_out_e2',
+    source: 'evexin_out_2',
+    target: 'evexin_out_3',
+    data: {
+      condition: {
+        branchName: 'Currency matched',
+        scriptMode: false,
+        groups: [{
+          id: 'evexin_cond_group_1',
+          relation: 'AND',
+          conditions: [{
+            id: 'evexin_cond_row_1',
+            relation: 'AND',
+            leftSource: 'spi',
+            leftValue: 'spi.request.currency',
+            leftType: 'String',
+            operator: '=',
+            rightSource: 'spi',
+            rightValue: 'spi.request.currency',
+          }],
+        }],
+      },
+    },
+  },
   { id: 'evexin_out_e3', source: 'evexin_out_3', target: 'evexin_out_4' },
 ];
 
@@ -288,6 +355,23 @@ const evexinBulkCallbackCanvasNodes = [
         { id: 'evexin_bulk_cb_msg_id', name: 'msgId', type: 'String', required: true, targetValue: 'spi.request.subOrderList._items.identity.responseReference', description: 'Single SMS message id' },
         { id: 'evexin_bulk_cb_to', name: 'to', type: 'String', required: true, targetValue: 'spi.request.subOrderList._items.feature.featureValue', description: 'Sub-order feature value: recipient mobile number' },
         { id: 'evexin_bulk_cb_status', name: 'status', type: 'String', required: true, description: 'Single SMS delivery status' },
+        {
+          id: 'evexin_bulk_cb_reports',
+          name: 'reports',
+          type: 'Array',
+          required: false,
+          description: 'Per-message delivery report list',
+          children: [{
+            id: 'evexin_bulk_cb_reports_item',
+            name: '_items',
+            type: 'Object',
+            required: true,
+            children: [
+              { id: 'evexin_bulk_cb_reports_url', name: 'reportUrl', type: 'String', required: false, description: 'Delivery report url' },
+              { id: 'evexin_bulk_cb_reports_time', name: 'reportTime', type: 'String', required: false, description: 'Delivery report time' },
+            ],
+          }],
+        },
         { id: 'evexin_bulk_cb_message', name: 'message', type: 'String', required: false, description: 'Single SMS delivery result message' },
       ],
     },

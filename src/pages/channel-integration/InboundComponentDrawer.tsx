@@ -16,6 +16,7 @@ import { operationResultType } from './operationResultType';
 import { fallbackStateOptionsFor } from './stateMachineStateOptions';
 import { isSubOrderModeEnabled } from '../basic-info/capability/subOrderModeStore';
 import ResponseCodeAssemblyEditor from './ResponseCodeAssemblyEditor';
+import { bodyNodesToCascader, rowsToCascader, SecurityFieldSelector, type MappingOption } from './SecurityFieldSelector';
 
 const { Text } = Typography;
 const types = ['String', 'Integer', 'Long', 'BigDecimal', 'Boolean', 'Object', 'Array'].map((value) => ({ label: value, value }));
@@ -129,6 +130,23 @@ export function InboundRequestDrawer({ open, initialValues = {}, readOnly = fals
   const effectiveVerificationEnabled = Boolean(allValues.verificationEnabled ?? verificationEnabled);
   const effectiveCodeMappingEnabled = Boolean(allValues.codeMappingEnabled ?? codeMappingEnabled);
   const effectiveCodeMappingMode = allValues.codeMappingMode ?? codeMappingMode;
+  // Security 目标/来源字段：位置下拉 + 字段级联（与 http 组件 Security 同口径），数组下元素弹窗声明下标。
+  const requestFieldLocations = [
+    { label: 'pathVariables', value: 'pathVariables' },
+    { label: 'queryParameters', value: 'queryParameters' },
+    { label: 'requestHeaders', value: 'requestHeaders' },
+    { label: 'requestBody', value: 'requestBody' },
+  ];
+  const requestFieldOptions = (location?: string): MappingOption[] => {
+    if (!location) return [];
+    switch (location) {
+      case 'requestBody': return [{ label: 'ROOT', value: 'ROOT', children: bodyNodesToCascader(requestBody) }];
+      case 'requestHeaders': return rowsToCascader(allValues.requestHeaders as Array<{ name?: string }> | undefined);
+      case 'queryParameters': return rowsToCascader(allValues.queryParameters as Array<{ name?: string }> | undefined);
+      case 'pathVariables': return pathVariables.map((name) => ({ label: name, value: name }));
+      default: return [];
+    }
+  };
   const state = (key: string): TabState => {
     if (key === 'format') return 'ok';
     if (key === 'path') {
@@ -224,8 +242,8 @@ export function InboundRequestDrawer({ open, initialValues = {}, readOnly = fals
             {requestMappingMode === 'script' && <Card size="small" title="Mapping Script" style={{ marginTop: 12 }}><GroovyScriptEditor name="requestMappingScript" helpText="Map pathVariables, queryParameters, requestHeaders and the preprocessed requestBody to SPI Request." /></Card>}
           </> },
           { key: 'security', label: tabLabel('Security', state('security')), children: <Card size="small"><div style={{ border: '1px solid #f0f0f0', borderRadius: 6, overflow: 'hidden' }}>
-            <SecuritySection title="Decryption" enabledName="decryptionEnabled" enabled={effectiveDecryptionEnabled}><Form.Item name="decryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item><Form.Item name="encryptedField" label="Encrypted Field"><Input placeholder="Request field not decrypted by A" /></Form.Item><Form.Item name="decryptionSources" label="Decryption Source Fields"><Checkbox.Group options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body']} /></Form.Item></SecuritySection>
-            <SecuritySection title="Signature Verification" enabledName="verificationEnabled" enabled={effectiveVerificationEnabled}><Form.Item name="verificationAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={signing} /></Form.Item><Form.Item name="signatureField" label="Request Signature Field"><Input placeholder="Request header or body field" /></Form.Item><Form.Item name="verificationSources" label="Verification Source Fields"><Checkbox.Group options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body']} /></Form.Item></SecuritySection>
+            <SecuritySection title="Decryption" enabledName="decryptionEnabled" enabled={effectiveDecryptionEnabled}><Form.Item name="decryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item><Form.Item name="decryptionSources" label="Decryption Source Fields"><Checkbox.Group options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body']} /></Form.Item><SecurityFieldSelector fieldName="encryptedField" label="Encrypted Field" locationName="encryptedFieldLocation" locationLabel="Encrypted Field Location" locations={requestFieldLocations} locationValue={allValues.encryptedFieldLocation} fieldValue={allValues.encryptedField as string[] | undefined} elementChoice={allValues.encryptedFieldElement} elementIndex={allValues.encryptedFieldElementIndex} options={requestFieldOptions(allValues.encryptedFieldLocation)} readOnly={readOnly} onChangeField={(path) => form.setFieldValue('encryptedField', path)} onChangeElement={(choice, index) => form.setFieldsValue({ encryptedFieldElement: choice, encryptedFieldElementIndex: index })} /></SecuritySection>
+            <SecuritySection title="Signature Verification" enabledName="verificationEnabled" enabled={effectiveVerificationEnabled}><Form.Item name="verificationAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={signing} /></Form.Item><Form.Item name="verificationSources" label="Verification Source Fields"><Checkbox.Group options={['Path Variables', 'Query Parameters', 'Request Headers', 'Request Body']} /></Form.Item><SecurityFieldSelector fieldName="signatureField" label="Request Signature Field" locationName="signatureFieldLocation" locationLabel="Signature Field Location" locations={requestFieldLocations} locationValue={allValues.signatureFieldLocation} fieldValue={allValues.signatureField as string[] | undefined} elementChoice={allValues.signatureFieldElement} elementIndex={allValues.signatureFieldElementIndex} options={requestFieldOptions(allValues.signatureFieldLocation)} readOnly={readOnly} onChangeField={(path) => form.setFieldValue('signatureField', path)} onChangeElement={(choice, index) => form.setFieldsValue({ signatureFieldElement: choice, signatureFieldElementIndex: index })} /></SecuritySection>
           </div></Card> },
           { key: 'code', label: tabLabel('Code Mapping', state('code')), children: <Card size="small">
             <Alert
@@ -455,6 +473,20 @@ export function InboundResponseDrawer({ open, initialValues = {}, readOnly = fal
   const signingEnabled = Form.useWatch('signingEnabled', form);
   const encryptionEnabled = Form.useWatch('encryptionEnabled', form);
   const spiResponseOptions = buildSpiResponseOptions(Boolean(businessType && ability && isSubOrderModeEnabled(businessType, ability)));
+  const responseBody = (allValues.responseBody ?? []) as BodySchemaNode[];
+  // Security 目标字段：位置下拉 + 字段级联（与 http request 组件 Security 同口径），数组下元素弹窗声明下标。
+  const responseFieldLocations = [
+    { label: 'responseHeaders', value: 'responseHeaders' },
+    { label: 'responseBody', value: 'responseBody' },
+  ];
+  const responseFieldOptions = (location?: string): MappingOption[] => {
+    if (!location) return [];
+    switch (location) {
+      case 'responseBody': return [{ label: 'ROOT', value: 'ROOT', children: bodyNodesToCascader(responseBody) }];
+      case 'responseHeaders': return rowsToCascader(allValues.responseHeaders as Array<{ name?: string }> | undefined);
+      default: return [];
+    }
+  };
   const state = (key: string): TabState => {
     if (key === 'headers') return flatSchemaState(allValues.responseHeaders);
     if (key === 'body') return bodySchemaState(allValues.responseBody);
@@ -486,8 +518,8 @@ export function InboundResponseDrawer({ open, initialValues = {}, readOnly = fal
             {responseMappingMode === 'script' && <Card size="small" title="Mapping Script" style={{ marginTop: 12 }}><GroovyScriptEditor name="responseMappingScript" helpText="Map SPI Response and Flow Context to responseHeaders and responseBody." /></Card>}
           </> },
           { key: 'security', label: tabLabel('Security', state('security')), children: <Card size="small"><div style={{ border: '1px solid #f0f0f0', borderRadius: 6, overflow: 'hidden' }}>
-            <SecuritySection title="Signing" enabledName="signingEnabled" enabled={signingEnabled}><Form.Item name="signingAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={signing} /></Form.Item><Form.Item name="signingSources" label="Signing Source Fields"><Checkbox.Group options={['Response Headers', 'Response Body']} /></Form.Item><Form.Item name="signingDestination" label="Signature Destination Field"><Input placeholder="Response header or body field" /></Form.Item></SecuritySection>
-            <SecuritySection title="Encryption" enabledName="encryptionEnabled" enabled={encryptionEnabled}><Form.Item name="encryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item><Form.Item name="encryptionSources" label="Encryption Source Fields"><Checkbox.Group options={['Response Headers', 'Response Body']} /></Form.Item><Form.Item name="encryptionDestination" label="Encrypted Destination Field"><Input placeholder="Response field path" /></Form.Item></SecuritySection>
+            <SecuritySection title="Signing" enabledName="signingEnabled" enabled={signingEnabled}><Form.Item name="signingAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={signing} /></Form.Item><Form.Item name="signingSources" label="Signing Source Fields"><Checkbox.Group options={['Response Headers', 'Response Body']} /></Form.Item><SecurityFieldSelector fieldName="signingDestination" label="Signature Destination Field" locationName="signingDestinationLocation" locationLabel="Signature Destination Field Location" locations={responseFieldLocations} locationValue={allValues.signingDestinationLocation} fieldValue={allValues.signingDestination as string[] | undefined} elementChoice={allValues.signingDestinationElement} elementIndex={allValues.signingDestinationElementIndex} options={responseFieldOptions(allValues.signingDestinationLocation)} readOnly={readOnly} onChangeField={(path) => form.setFieldValue('signingDestination', path)} onChangeElement={(choice, index) => form.setFieldsValue({ signingDestinationElement: choice, signingDestinationElementIndex: index })} /></SecuritySection>
+            <SecuritySection title="Encryption" enabledName="encryptionEnabled" enabled={encryptionEnabled}><Form.Item name="encryptionAlgorithm" label="Algorithm" rules={[{ required: true }]}><Select options={encryption} /></Form.Item><Form.Item name="encryptionSources" label="Encryption Source Fields"><Checkbox.Group options={['Response Headers', 'Response Body']} /></Form.Item><SecurityFieldSelector fieldName="encryptionDestination" label="Encrypted Destination Field" locationName="encryptionDestinationLocation" locationLabel="Encrypted Destination Field Location" locations={responseFieldLocations} locationValue={allValues.encryptionDestinationLocation} fieldValue={allValues.encryptionDestination as string[] | undefined} elementChoice={allValues.encryptionDestinationElement} elementIndex={allValues.encryptionDestinationElementIndex} options={responseFieldOptions(allValues.encryptionDestinationLocation)} readOnly={readOnly} onChangeField={(path) => form.setFieldValue('encryptionDestination', path)} onChangeElement={(choice, index) => form.setFieldsValue({ encryptionDestinationElement: choice, encryptionDestinationElementIndex: index })} /></SecuritySection>
           </div></Card> },
           { key: 'format', label: tabLabel('Message Format', state('format')), children: <Card size="small"><Form.Item name="responseFormat" label="Response Message Format" rules={[{ required: true }]}><Radio.Group options={formats} /></Form.Item>{responseFormat === 'Custom' && <GroovyScriptEditor name="responseMessageScript" helpText="Serialize responseHeaders and responseBody into the final outbound response message." />}</Card> },
         ]} />

@@ -18,6 +18,7 @@ import { DeleteOutlined, DownOutlined, MinusOutlined, PlusOutlined, UpOutlined }
 import MappingOperationSelector, { type MappingOperationConfig, type MappingOperationOption } from './MappingOperationSelector';
 import { operationNeedsConfig } from './operationConfigs';
 import { operationResultType } from './operationResultType';
+import { ArrayPathPreview, pathUnderArray, useArrayElementPicker, type FixedArrayElement } from './ArrayElementSelect';
 import {
   conditionOperatorOptions,
   conditionOperatorsForType,
@@ -53,6 +54,11 @@ interface Props {
   targetLabel?: string;
   /** 本行目标字段声明的类型（THEN/DEFAULT 的 Target Field 右上角回显）；取不到时显示「—」。 */
   targetType?: string;
+  /**
+   * 目标字段是否位于 `*` 元素实例下（由调用方按「target 属于 Array 且所在下标行 elementChoice === 'all'」判定）。
+   * 为 true 时 THEN/DEFAULT 的 Value 选到数组下字段不弹窗，直接按 `[*]` 逐元素平移（与 http request body 一致）。
+   */
+  targetUnderStar?: boolean;
   /** THEN/DEFAULT 叠加 Operation 的候选（去掉 conditional-assignment 自身，避免嵌套）。 */
   operationOptions: MappingOperationOption[];
   /** 字段选择框的占位提示（request 用 SPI 字段，response 用外部 API 字段名）。 */
@@ -103,8 +109,10 @@ const idToPath = (id?: string): string[] | undefined => {
 const operatorLabel = (operator?: string): string =>
   conditionOperatorOptions.find((option) => option.value === operator)?.label ?? '';
 
-export default function ConditionalAssignmentConfigModal({ config, startFields, targetLabel, targetType, operationOptions, fieldPlaceholder = 'Select SPI field', onCancel, onConfirm }: Props) {
+export default function ConditionalAssignmentConfigModal({ config, startFields, targetLabel, targetType, targetUnderStar = false, operationOptions, fieldPlaceholder = 'Select SPI field', onCancel, onConfirm }: Props) {
   const fieldTree = useMemo(() => buildFieldTree(startFields), [startFields]);
+  /** 左值 / 右值 / THEN 字段位于数组下时的元素选择（无 `*`）。 */
+  const { pick: pickArrayElement, modal: arrayElementModal } = useArrayElementPicker();
   const typeById = (id?: string) => conditionalFieldTypeById(startFields, id);
   const operationOptionsWithoutConditional = useMemo(
     () => operationOptions.filter((option) => option.value !== 'conditional-assignment'),
@@ -117,10 +125,14 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
   /** 校验只在点过 Confirm 之后显示，避免刚打开就满屏红字（与 condition 一致）。 */
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
+  // 函数式更新：选字段（写 left）与元素弹窗回填（写 leftArrayElement）是两次连续 emit，
+  // 若基于渲染闭包的 draft 克隆，第二次会把第一次刚写入的值覆盖丢失（字段框清空、type 无法反显）。
   const update = (mutate: (next: ConditionalAssignmentConfig) => void) => {
-    const next = JSON.parse(JSON.stringify(draft)) as ConditionalAssignmentConfig;
-    mutate(next);
-    setDraft(next);
+    setDraft((prev) => {
+      const next = JSON.parse(JSON.stringify(prev)) as ConditionalAssignmentConfig;
+      mutate(next);
+      return next;
+    });
     setError(undefined);
   };
 
@@ -190,25 +202,88 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
 
   const errorLine = (message?: string) => (message ? <div style={errorText}>{message}</div> : null);
 
-  /** 字段选择段：分级 Cascader + 右侧 type 回显（复用 child 行的展示形式）。 */
+  /**
+   * 字段选择段：分级 Cascader + 右侧 type 回显。
+   * - 选中位于 Array 下的字段 → 弹窗声明取哪个元素（无 `*`），下方展示 `_items[n]` 方括号。
+   * - `in` 操作符（allowArrayParent）：允许选中 Array 父节点 / `_items` 集合节点本身，不弹窗、无下标。
+   * - forceAll（目标在 `*` 实例下）：数组下字段直接 `[*]` 逐元素平移，不弹窗、无 Change。
+   */
   const fieldSelect = (
     value?: string,
     onChange?: (id: string) => void,
     placeholder = fieldPlaceholder,
     options?: FieldTreeNode[],
     hasError = false,
-  ) => (
-    <Cascader
-      value={idToPath(value)}
-      options={options ?? fieldTree}
-      onChange={(path) => onChange?.(path?.[path.length - 1])}
-      placeholder={placeholder}
-      showSearch
-      expandTrigger="click"
-      status={hasError ? 'error' : undefined}
-      style={{ flex: 1, minWidth: 0 }}
-    />
-  );
+    element?: {
+      choice?: FixedArrayElement | 'all';
+      index?: number;
+      onPick: (choice: FixedArrayElement | 'all', index?: number) => void;
+      /** `in` 操作符：允许选中 Array 父节点 / `_items` 集合节点（不弹窗）。 */
+      allowArrayParent?: boolean;
+      /** 目标在 `*` 元素实例下：数组下字段直接 `[*]`。 */
+      forceAll?: boolean;
+    },
+    /** 调用方已在 Compact 外单独渲染方括号预览时置 true，避免同一行出现两条重复路径。 */
+    suppressHint = false,
+  ) => {
+    const lockedAll = element?.choice === 'all';
+    return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <Cascader
+        value={idToPath(value)}
+        options={options ?? fieldTree}
+        changeOnSelect={element?.allowArrayParent ?? false}
+        onChange={(path) => {
+          const id = path?.[path.length - 1] as string | undefined;
+          onChange?.(id ?? '');
+          if (!id) {
+            element?.onPick('first', undefined);
+            return;
+          }
+          // 目标在 `*` 实例下：数组下字段直接 `[*]`，无需声明下标。
+          if (element?.forceAll && pathUnderArray(id)) {
+            element.onPick('all', undefined);
+            return;
+          }
+          // `in`：Array 父节点（不含 `_items`）与 `_items` 集合节点本身都是合法取值，不弹窗、清掉旧下标。
+          if (element?.allowArrayParent) {
+            const segments = id.split('.');
+            const isItemCollection = segments[segments.length - 1] === '_items';
+            if (!pathUnderArray(id) || isItemCollection) {
+              element.onPick('first', undefined);
+              return;
+            }
+          }
+          // 仅数组下字段需要声明下标；非数组字段 onChange 已清掉旧声明，不再走 pick（避免同步 onPick 回填脏标记）。
+          if (element && pathUnderArray(id)) pickArrayElement(id, { choice: element.choice === 'all' ? undefined : element.choice, index: element.index }, element.onPick as (choice: FixedArrayElement, index?: number) => void);
+        }}
+        placeholder={placeholder}
+        showSearch
+        expandTrigger="click"
+        status={hasError ? 'error' : undefined}
+        style={{ width: '100%' }}
+      />
+      {element && !suppressHint && value && pathUnderArray(value) && (
+        <div
+          style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden' }}
+        >
+          <ArrayPathPreview path={value} choice={element.choice ?? 'first'} index={element.index} />
+          {/* `[*]` 锁定时与 http request body 一致：只展示预览，不提供 Change 入口。 */}
+          {!lockedAll && (
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto', fontSize: 11 }}
+              onClick={() => pickArrayElement(value, { choice: element.choice === 'all' ? undefined : element.choice, index: element.index }, element.onPick as (choice: FixedArrayElement, index?: number) => void)}
+            >
+              {element.choice ? 'Change' : 'Select element'}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+    );
+  };
 
   /** 单条条件：Left Value → Left Operation → Operator → Right Value → Right Operation。 */
   const renderCondition = (
@@ -248,6 +323,8 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
         if (isBooleanFieldType(typeById(left))) {
           updateCondition(branch.id, group.id, condition.id, {
             left,
+            leftArrayElement: undefined,
+            leftArrayElementIndex: undefined,
             leftOperation: undefined,
             leftOperationConfig: undefined,
             operator: 'eq',
@@ -263,11 +340,22 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
         const operatorStillValid = condition.operator && operators.some((option) => option.value === condition.operator);
         updateCondition(branch.id, group.id, condition.id, {
           left,
+          leftArrayElement: undefined,
+          leftArrayElementIndex: undefined,
           leftOperation: undefined,
           leftOperationConfig: undefined,
           ...(operatorStillValid ? {} : { operator: undefined }),
         });
-      }, fieldPlaceholder, fieldTree, leftMissing)}
+      }, fieldPlaceholder, fieldTree, leftMissing, {
+        choice: condition.leftArrayElement,
+        index: condition.leftArrayElementIndex,
+        // `in` 左值是集合：允许选 Array 父节点 / `_items` 节点本身，不弹下标。
+        allowArrayParent: condition.operator === 'in',
+        onPick: (choice, index) => updateCondition(branch.id, group.id, condition.id, {
+          leftArrayElement: choice === 'all' ? undefined : choice,
+          leftArrayElementIndex: index,
+        }),
+      })}
       {errorLine(showErrors && !condition.left ? 'Left Value is required.' : undefined)}
 
       {/* Boolean 左值没有可转换的对象（值只有 True / False），整段不渲染。 */}
@@ -333,9 +421,20 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
             {condition.rightMode === 'field'
               ? fieldSelect(condition.rightField, (rightField) => updateCondition(branch.id, group.id, condition.id, {
                 rightField,
+                rightArrayElement: undefined,
+                rightArrayElementIndex: undefined,
                 rightOperation: undefined,
                 rightOperationConfig: undefined,
-              }), fieldPlaceholder, rightTree, Boolean(rightMissing))
+              }), fieldPlaceholder, rightTree, Boolean(rightMissing), {
+                choice: condition.rightArrayElement,
+                index: condition.rightArrayElementIndex,
+                // `in` 右值同样允许选 Array 集合节点本身，不弹下标。
+                allowArrayParent: condition.operator === 'in',
+                onPick: (choice, index) => updateCondition(branch.id, group.id, condition.id, {
+                  rightArrayElement: choice === 'all' ? undefined : choice,
+                  rightArrayElementIndex: index,
+                }),
+              })
               : <Input
                 style={{ flex: 1 }}
                 placeholder="(empty)"
@@ -348,6 +447,20 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
                 })}
               />}
           </Space.Compact>
+          {/* Compact 内无法容纳提示行，单独渲染在下方。in 选了集合节点（`_items`/Array 父节点）时不提供 Change。 */}
+          {condition.rightMode === 'field' && condition.rightField && pathUnderArray(condition.rightField) && !(condition.operator === 'in' && condition.rightField.split('.').pop() === '_items') && (
+            <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <ArrayPathPreview path={condition.rightField} choice={condition.rightArrayElement ?? 'first'} index={condition.rightArrayElementIndex} />
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                onClick={() => pickArrayElement(condition.rightField as string, { choice: condition.rightArrayElement, index: condition.rightArrayElementIndex }, (choice, index) => updateCondition(branch.id, group.id, condition.id, { rightArrayElement: choice, rightArrayElementIndex: index }))}
+              >
+                {condition.rightArrayElement ? 'Change' : 'Select element'}
+              </Button>
+            </div>
+          )}
           {errorLine(rightMissing ? (condition.rightMode === 'field' ? 'Right Value is required.' : 'Fixed value is required.') : undefined)}
 
           {/* 空值运算符没有右值可取，也就没有可转换的对象。 */}
@@ -373,11 +486,12 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
 
   /** WHEN 表达式预览（等宽字体，与 condition 底部的预览框同款）。 */
   const describeCondition = (condition: ConditionalAssignmentCondition) => {
-    const left = startFields.find((field) => field.id === condition.left)?.name ?? '-';
+    // 集合节点（`in` 的 Array 父节点 / `_items`）不在叶子清单里，直接显示路径本身。
+    const left = startFields.find((field) => field.id === condition.left)?.name ?? condition.left ?? '-';
     const right = !operatorNeedsRight(condition.operator)
       ? ''
       : condition.rightMode === 'field'
-        ? startFields.find((field) => field.id === condition.rightField)?.name ?? '-'
+        ? startFields.find((field) => field.id === condition.rightField)?.name ?? condition.rightField ?? '-'
         : condition.rightFixed || '-';
     return `${left} ${operatorLabel(condition.operator) || '-'}${right ? ` ${right}` : ''}`;
   };
@@ -403,6 +517,13 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
     onFieldChange: (id: string) => void,
     onFixedChange: (value: string) => void,
     onOperationChange: (operation?: string[], config?: MappingOperationConfig) => void,
+    element?: {
+      choice?: FixedArrayElement | 'all';
+      index?: number;
+      onPick: (choice: FixedArrayElement | 'all', index?: number) => void;
+      allowArrayParent?: boolean;
+      forceAll?: boolean;
+    },
   ) => <div style={{ border: `1px solid ${tone.border}`, background: tone.background, borderRadius: 8, padding: '10px 12px', marginTop: 12 }}>
     <Text strong style={{ color: tone.color, fontSize: 13 }}>{title}</Text>
     {/* 三段都带类型反显：Value 取来源字段声明的类型，Operation 取操作类执行后的类型，Target Field 取目标字段声明的类型。 */}
@@ -415,9 +536,26 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
         onChange={(next) => onModeChange(next as 'field' | 'fixed')}
       />
       {mode === 'field'
-        ? fieldSelect(fieldValue, onFieldChange, fieldPlaceholder, fieldTree)
+        // suppressHint：本段在 Compact 外单独渲染方括号预览，避免 fieldSelect 内部再渲染一条导致重复。
+        ? fieldSelect(fieldValue, onFieldChange, fieldPlaceholder, fieldTree, false, element, true)
         : <Input style={{ flex: 1 }} placeholder="(empty)" value={fixedValue} onChange={(event) => onFixedChange(event.target.value)} />}
     </Space.Compact>
+    {/* Compact 内无法容纳提示行，数组下字段的方括号预览单独渲染；`[*]` 锁定时只展示预览。 */}
+    {mode === 'field' && element && fieldValue && pathUnderArray(fieldValue) && (
+      <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <ArrayPathPreview path={fieldValue} choice={element.choice ?? 'first'} index={element.index} />
+        {element.choice !== 'all' && (
+          <Button
+            type="link"
+            size="small"
+            style={{ padding: 0, height: 'auto', fontSize: 11 }}
+            onClick={() => pickArrayElement(fieldValue, { choice: element.choice === 'all' ? undefined : element.choice, index: element.index }, element.onPick as (choice: FixedArrayElement, index?: number) => void)}
+          >
+            {element.choice ? 'Change' : 'Select element'}
+          </Button>
+        )}
+      </div>
+    )}
     {labelRow('Operation', typeTag(operationResultType(operation), undefined, '—'))}
     <MappingOperationSelector
       value={operation}
@@ -510,10 +648,17 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
             branch.valueFixed,
             branch.operation,
             branch.operationConfig,
-            (valueMode) => updateBranch(branch.id, (item) => { item.valueMode = valueMode; item.valueField = undefined; item.valueFixed = undefined; }),
-            (valueField) => updateBranch(branch.id, (item) => { item.valueField = valueField; }),
+            (valueMode) => updateBranch(branch.id, (item) => { item.valueMode = valueMode; item.valueField = undefined; item.valueFixed = undefined; item.valueArrayElement = undefined; item.valueArrayElementIndex = undefined; }),
+            (valueField) => updateBranch(branch.id, (item) => { item.valueField = valueField; item.valueArrayElement = undefined; item.valueArrayElementIndex = undefined; }),
             (valueFixed) => updateBranch(branch.id, (item) => { item.valueFixed = valueFixed; }),
             (operation, operationConfig) => updateBranch(branch.id, (item) => { item.operation = operation; item.operationConfig = operationConfig; }),
+            {
+              choice: branch.valueArrayElement,
+              index: branch.valueArrayElementIndex,
+              // 目标在 `*` 元素实例下：Value 选数组下字段直接 `[*]` 逐元素平移（与 http request body 一致）。
+              forceAll: targetUnderStar,
+              onPick: (choice, index) => updateBranch(branch.id, (item) => { item.valueArrayElement = choice; item.valueArrayElementIndex = choice === 'custom' ? index : undefined; }),
+            },
           )}
         </div>)}
 
@@ -527,12 +672,19 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
           draft.default.valueFixed,
           draft.default.operation,
           draft.default.operationConfig,
-          (valueMode) => update((next) => { next.default.valueMode = valueMode; next.default.valueField = undefined; next.default.valueFixed = undefined; }),
-          (valueField) => update((next) => { next.default.valueField = valueField; }),
+          (valueMode) => update((next) => { next.default.valueMode = valueMode; next.default.valueField = undefined; next.default.valueFixed = undefined; next.default.valueArrayElement = undefined; next.default.valueArrayElementIndex = undefined; }),
+          (valueField) => update((next) => { next.default.valueField = valueField; next.default.valueArrayElement = undefined; next.default.valueArrayElementIndex = undefined; }),
           (valueFixed) => update((next) => { next.default.valueFixed = valueFixed; }),
           (operation, operationConfig) => update((next) => { next.default.operation = operation; next.default.operationConfig = operationConfig; }),
+          {
+            choice: draft.default.valueArrayElement,
+            index: draft.default.valueArrayElementIndex,
+            forceAll: targetUnderStar,
+            onPick: (choice, index) => update((next) => { next.default.valueArrayElement = choice; next.default.valueArrayElementIndex = choice === 'custom' ? index : undefined; }),
+          },
         )}
       </div>
+      {arrayElementModal}
     </Modal>
   );
 }

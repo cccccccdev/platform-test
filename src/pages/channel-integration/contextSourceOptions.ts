@@ -107,7 +107,13 @@ export const buildOrderContextOption = (subOrderModeEnabled: boolean): SourceOpt
     { label: 'route', value: '_order.route', type: 'Object', children: ['channel', 'serviceChannel', 'country', 'tenant', 'party', 'institution'].map((name) => ({ label: name, value: `_order.route.${name}`, type: 'String' })) },
     { label: 'capability', value: '_order.capability', type: 'Object', children: ['businessType', 'action', 'ability', 'service'].map((name) => ({ label: name, value: `_order.capability.${name}`, type: 'String' })) },
     { label: 'identity', value: '_order.identity', type: 'Object', children: ['routeOrderId', 'origRouteOrderId', 'requestReference', 'responseReference', 'channelOrderId', 'sessionId'].map((name) => ({ label: name, value: `_order.identity.${name}`, type: name.toLowerCase().includes('orderid') ? 'Long' : 'String' })) },
-    { label: 'extraRequest', value: '_order.extraRequest', type: 'Object', children: ['mobileNumberList', 'content', 'sender'].map((name) => ({ label: name, value: `_order.extraRequest.${name}`, type: name === 'mobileNumberList' ? 'Array' : 'String' })) },
+    { label: 'extraRequest', value: '_order.extraRequest', type: 'Object', children: [
+      { label: 'mobileNumberList', value: '_order.extraRequest.mobileNumberList', type: 'Array', children: [
+        { label: '_items', value: '_order.extraRequest.mobileNumberList._items', type: 'String' },
+      ] },
+      { label: 'content', value: '_order.extraRequest.content', type: 'String' },
+      { label: 'sender', value: '_order.extraRequest.sender', type: 'String' },
+    ] },
     ...(subOrderModeEnabled ? [buildSubOrderListOption()] : []),
     { label: 'result', value: '_order.result', type: 'Object', children: ['status', 'responseCode', 'responseMsg', 'channelResponseCode', 'channelResponseMsg'].map((name) => ({ label: name, value: `_order.result.${name}`, type: 'String' })) },
     { label: 'extraResponse', value: '_order.extraResponse', type: 'Object', children: ['sendTime', 'sender', 'deliveryTime'].map((name) => ({ label: name, value: `_order.extraResponse.${name}`, type: 'String' })) },

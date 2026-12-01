@@ -3,6 +3,7 @@ import { Button, Select, Tooltip, Typography } from 'antd';
 import MappingOperationSelector, { type MappingOperationConfig, type MappingOperationOption } from './MappingOperationSelector';
 import type { ConditionalAssignmentConfig, ConditionalAssignmentField } from './conditionalAssignmentModel';
 import { operationResultType } from './operationResultType';
+import { ArrayPathPreview, pathUnderArray, type ArrayElementChoice } from './ArrayElementSelect';
 
 const { Text } = Typography;
 
@@ -11,6 +12,13 @@ export interface TargetMapping {
   operation?: string[];
   operationConfig?: MappingOperationConfig;
   targetValue?: string;
+  /**
+   * response 方向：左侧字段行位于 Array 之下时，右侧 TARGET FIELD 选到数组元素后
+   * 用户声明的取元素方式（first/last/custom/all）。仅前端展示与落库携带，不参与运行时。
+   */
+  targetArrayElement?: ArrayElementChoice;
+  /** `targetArrayElement === 'custom'` 时的 0-based 下标。 */
+  targetArrayElementIndex?: number;
   /** response 方向：条件赋值自动新增的目标行上的 mapping（配置挂在所属字段行上，本身不存 conditionalConfig）。 */
   conditionalTarget?: boolean;
 }
@@ -106,6 +114,7 @@ export default function TargetMappingList({
   onConditionalConfig,
   lockedConditional = false,
   conditionalFieldPlaceholder,
+  onTargetSelected,
 }: {
   value: TargetMapping[];
   onChange: (value: TargetMapping[]) => void;
@@ -128,6 +137,8 @@ export default function TargetMappingList({
   lockedConditional?: boolean;
   /** 条件赋值弹窗字段选择框占位提示。 */
   conditionalFieldPlaceholder?: string;
+  /** TARGET FIELD 选定后的回调（含该 mapping 的 id、目标值与其是否位于数组下）。 */
+  onTargetSelected?: (mappingId: string, targetValue: string, targetUnderArray: boolean) => void;
 }) {
   const update = (id: string, updates: Partial<TargetMapping>) => onChange(value.map((mapping) => mapping.id === id ? { ...mapping, ...updates } : mapping));
   const addAfter = (id: string) => {
@@ -149,6 +160,7 @@ export default function TargetMappingList({
   ]);
   const optionsFor = (mapping: TargetMapping): TargetMappingOption[] => {
     const unavailable = unavailableFor(mapping);
+    // `*` 实例行不再限制目标必须为数组元素（该限制已按需求移除）。
     return targetOptions.map((option) => 'options' in option
       ? { ...option, options: option.options.map((item) => ({ ...item, disabled: item.value !== mapping.targetValue && unavailable.has(item.value) })) }
       : { ...option, disabled: option.value !== mapping.targetValue && unavailable.has(option.value) });
@@ -178,7 +190,47 @@ export default function TargetMappingList({
         }} />
         <Text style={{ fontSize: 11 }}>{operationResultType(operation) ?? ''}</Text>
         <ArrowRightOutlined style={{ color: '#8c8c8c' }} />
-        <Select status={!mapping.targetValue ? 'error' : undefined} value={mapping.targetValue} placeholder={targetPlaceholder} options={optionsFor(mapping)} onChange={(targetValue) => update(mapping.id, { targetValue })} />
+        <div style={{ minWidth: 0 }}>
+          <Select
+            style={{ width: '100%' }}
+            status={!mapping.targetValue ? 'error' : undefined}
+            value={mapping.targetValue}
+            placeholder={targetPlaceholder}
+            options={optionsFor(mapping)}
+            onChange={(targetValue) => {
+              const underArray = pathUnderArray(targetValue);
+              // `*` 实例行不再限制目标选择；目标选到数组下元素 → 清旧声明并弹窗（不含 `*`）；单值目标直接赋值。
+              const resetElement = underArray && targetValue !== mapping.targetValue;
+              update(mapping.id, {
+                targetValue,
+                ...(resetElement ? { targetArrayElement: undefined, targetArrayElementIndex: undefined } : {}),
+              });
+              if (underArray) onTargetSelected?.(mapping.id, targetValue, underArray);
+            }}
+          />
+          {/* 预览只在右侧目标字段本身是数组下元素时展示；方括号挂在右侧字段路径的 _items 上（左侧结构不参与）。
+              targetArrayElement === 'all' 只能来自 `*` 实例行的锁定（弹窗里没有 `*` 选项）——此时展示 [*] 且不提供 Change。 */}
+          {mapping.targetValue && pathUnderArray(mapping.targetValue) && (
+            <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <ArrayPathPreview
+                path={mapping.targetValue}
+                choice={mapping.targetArrayElement ?? 'first'}
+                index={mapping.targetArrayElementIndex}
+                style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              />
+              {mapping.targetArrayElement !== 'all' && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                  onClick={() => onTargetSelected?.(mapping.id, mapping.targetValue as string, true)}
+                >
+                  {mapping.targetArrayElement ? 'Change' : 'Select element'}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         <Text style={{ fontSize: 11 }}>{targetOptionType(targetOptions, mapping.targetValue)}</Text>
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <Tooltip title="Add mapping"><Button type="text" size="small" aria-label="Add mapping" icon={<PlusOutlined />} onClick={() => addAfter(mapping.id)} /></Tooltip>

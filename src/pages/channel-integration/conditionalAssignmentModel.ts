@@ -42,6 +42,15 @@ export interface ConditionalAssignmentCondition {
   join: 'and' | 'or';
   /** 条件左值：起始端字段 id。 */
   left?: string;
+  /**
+   * 左值位于 Array 之下时，用户声明的取元素方式。
+   * 条件比较默认落到单个值（无 `*`）；`in` 操作符选集合节点时不需要下标（不声明或显式 `all` 仅由 THEN/DEFAULT 的
+   * `*` 目标产生，条件左右值不写入 `all`）。
+   * 仅前端展示与配置携带。
+   */
+  leftArrayElement?: 'first' | 'last' | 'custom';
+  /** `leftArrayElement === 'custom'` 时的 0-based 下标。 */
+  leftArrayElementIndex?: number;
   /** 左值上叠加的取值转换操作类（与字段行 OPERATION 同源，剔除 conditional-assignment）。 */
   leftOperation?: string[];
   leftOperationConfig?: MappingOperationConfig;
@@ -49,6 +58,9 @@ export interface ConditionalAssignmentCondition {
   rightMode: 'field' | 'fixed';
   /** 右值为字段时：起始端字段 id。 */
   rightField?: string;
+  /** 右值为字段且位于 Array 之下时的取元素方式（无 `*`）。 */
+  rightArrayElement?: 'first' | 'last' | 'custom';
+  rightArrayElementIndex?: number;
   /** 右值为固定值时：手输内容。 */
   rightFixed?: string;
   /** 右值上叠加的取值转换操作类。空值运算符下不使用。 */
@@ -71,6 +83,9 @@ export interface ConditionalAssignmentBranch {
   valueMode: 'field' | 'fixed';
   /** 取值为字段时：起始端字段 id。 */
   valueField?: string;
+  /** THEN 取值字段位于 Array 之下时的取元素方式；`all` 仅在目标字段处于 `*` 元素实例下时出现（逐元素平移）。 */
+  valueArrayElement?: 'first' | 'last' | 'custom' | 'all';
+  valueArrayElementIndex?: number;
   /** 取值为固定值时：手输内容。 */
   valueFixed?: string;
   /** THEN 命中后叠加的 Operation（可选，与字段行 OPERATION 同源）。 */
@@ -85,6 +100,9 @@ export interface ConditionalAssignmentConfig {
   default: {
     valueMode: 'field' | 'fixed';
     valueField?: string;
+    /** DEFAULT 取值字段位于 Array 之下时的取元素方式；`all` 仅在目标字段处于 `*` 元素实例下时出现（逐元素平移）。 */
+    valueArrayElement?: 'first' | 'last' | 'custom' | 'all';
+    valueArrayElementIndex?: number;
     valueFixed?: string;
     /** DEFAULT 兜底取值后叠加的 Operation（可选）。 */
     operation?: string[];
@@ -226,6 +244,13 @@ export const validateConditionalAssignmentDraft = (
   startFields: ConditionalAssignmentField[],
 ): string | undefined => {
   const startLabels = new Map(conditionalFieldSelectOptions(startFields).map((item) => [item.value, item.label]));
+  // `in` 操作符允许左/右值选 Array 集合节点（叶子路径中 `_items` 前一段及其自身），不在叶子清单里。
+  const isKnownArrayCollection = (id: string) => startFields.some((field) => {
+    const path = field.path && field.path.length ? field.path : (field.id ? field.id.split('.') : []);
+    const full = path.join('.') || field.id;
+    if (!full.startsWith(`${id}._items`)) return false;
+    return true;
+  });
   if (!config.branches.length) return 'Add at least one branch.';
   for (let branchIndex = 0; branchIndex < config.branches.length; branchIndex += 1) {
     const branch = config.branches[branchIndex];
@@ -239,7 +264,7 @@ export const validateConditionalAssignmentDraft = (
         const condition = group.conditions[conditionIndex];
         const conditionLabel = `${groupLabel} / condition ${conditionIndex + 1}`;
         if (!condition.left) return `${conditionLabel}: select the left field.`;
-        if (!startLabels.has(condition.left)) return `${conditionLabel}: the left field no longer exists.`;
+        if (!startLabels.has(condition.left) && !(condition.operator === 'in' && isKnownArrayCollection(condition.left))) return `${conditionLabel}: the left field no longer exists.`;
         // Boolean 左值整行退化为「= True/False」：运算符固定、左右值操作类不参与，只校验右值二选一。
         if (isBooleanFieldType(conditionalFieldTypeById(startFields, condition.left))) {
           if (condition.rightFixed !== 'true' && condition.rightFixed !== 'false') return `${conditionLabel}: select True or False.`;
@@ -249,7 +274,7 @@ export const validateConditionalAssignmentDraft = (
         if (!condition.operator) return `${conditionLabel}: select the operator.`;
         if (operatorNeedsRight(condition.operator)) {
           if (condition.rightMode === 'field' && !condition.rightField) return `${conditionLabel}: select the right field.`;
-          if (condition.rightMode === 'field' && condition.rightField && !startLabels.has(condition.rightField)) return `${conditionLabel}: the right field no longer exists.`;
+          if (condition.rightMode === 'field' && condition.rightField && !startLabels.has(condition.rightField) && !(condition.operator === 'in' && isKnownArrayCollection(condition.rightField))) return `${conditionLabel}: the right field no longer exists.`;
           if (condition.rightMode === 'fixed' && !condition.rightFixed?.trim()) return `${conditionLabel}: enter the fixed value.`;
           if (operationNeedsConfig(condition.rightOperation) && !condition.rightOperationConfig) return `${conditionLabel}: configure the right operation.`;
         }

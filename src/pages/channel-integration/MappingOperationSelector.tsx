@@ -81,6 +81,8 @@ export default function MappingOperationSelector({
   lockedConditional = false,
   conditionalFieldPlaceholder,
   conditionalTargetType,
+  /** 目标字段是否位于 `*` 元素实例下（透传 ConditionalAssignmentConfigModal.targetUnderStar）。 */
+  conditionalTargetUnderStar = false,
 }: {
   value?: string[];
   config?: MappingOperationConfig;
@@ -96,6 +98,8 @@ export default function MappingOperationSelector({
   conditionalTargetLabel?: string;
   /** 目标字段声明的类型（条件赋值弹窗 THEN/DEFAULT 的 Target Field 右侧回显）；取不到时留空。 */
   conditionalTargetType?: string;
+  /** 目标字段是否位于 `*` 元素实例下（THEN/DEFAULT 的 Value 选数组下字段直接 `[*]`）。 */
+  conditionalTargetUnderStar?: boolean;
   onConditionalConfig?: (config: ConditionalAssignmentConfig) => void;
   /** 锁定为条件赋值且只读（response 方向新增目标行用）：操作类不可改，仅齿轮可点开配置弹窗。 */
   lockedConditional?: boolean;
@@ -365,6 +369,7 @@ export default function MappingOperationSelector({
       startFields={conditionalFields ?? []}
       targetLabel={conditionalTargetLabel}
       targetType={conditionalTargetType}
+      targetUnderStar={conditionalTargetUnderStar}
       operationOptions={options}
       fieldPlaceholder={conditionalFieldPlaceholder}
       onCancel={() => setConditionalOpen(false)}
