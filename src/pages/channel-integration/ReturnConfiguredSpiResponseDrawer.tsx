@@ -150,6 +150,9 @@ export default function ReturnConfiguredSpiResponseDrawer({ open, globalVariable
 
   const save = () => {
     if (!subState || !responseCode || !mainState) return void message.error('Configure Gateway Sub State and Response Code before saving.');
+    // D1：映射值已引用数组下字段但未声明元素 → 阻断保存。
+    const incomplete = Object.values(mappings).find((item) => item.value.includes('_items') && !item.elementChoice);
+    if (incomplete) return void message.error(`Complete the array element selection for ${incomplete.value}`);
     const rows = (form.getFieldValue('orderWrites') as MappingRow[] | undefined) ?? [];
     if (rows.some((row) => !row?.target || !row?.source || (Array.isArray(row.source) ? !row.source.length : !String(row.source).trim()))) return void message.error('Complete or remove unfinished Order Variable assignments.');
     const filledMappings = Object.fromEntries(Object.entries(mappings).filter(([, item]) => item.value.trim()));

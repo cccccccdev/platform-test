@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Breadcrumb, Button, Checkbox, Select, Tag, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Breadcrumb, Button, Checkbox, Select, Tag, Typography, message } from 'antd';
 import { ArrowRightOutlined, LeftOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { serviceApiRequestFields, serviceApiResponseFields } from './serviceApiReferenceData';
@@ -61,6 +61,10 @@ export default function ServiceFieldMappingPage() {
   const backUrl = demoReturnUrl || `/basic-info/service/capability?${backQuery.toString()}`;
   const scope = JSON.stringify([businessType, service, ability, action, abilityAction, tab]);
   const saved = store[scope];
+  useEffect(() => {
+    setArrayInstances(deriveInstances(saved?.fields));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, saved]);
   const savedApi = readRecord<SavedSchema>(API_STORAGE_KEY)[JSON.stringify([businessType, service, action])];
   const savedSpi = readRecord<SavedSchema>(SPI_STORAGE_KEY)[JSON.stringify([businessType, ability, abilityAction, tab])];
   const defaultSpi = getDefaultSpiMappingSchema(businessType, ability, abilityAction, tab);
@@ -133,6 +137,40 @@ export default function ServiceFieldMappingPage() {
       }
       return [row, ...buildRows(node.children ?? [], direction, path, depth + 1)];
     });
+  /**
+   * 打开/刷新时按已保存映射还原固定下标行（与 PRD 4.14 一致）：
+   * 从映射键 `{direction}:{arrayPath}._items[*]/[No.n].{field}` 中提取数组与元素声明。
+   * Request 段保持互斥：存在固定下标时不再保留 `[*]`。
+   */
+  const deriveInstances = (fields?: Record<string, { apiPath?: string }>): Record<string, ArrayInstance[]> => {
+    const derived: Record<string, ArrayInstance[]> = {};
+    Object.keys(fields ?? {}).forEach((key) => {
+      const separator = key.indexOf(':');
+      if (separator < 0) return;
+      const direction = key.slice(0, separator);
+      const path = key.slice(separator + 1);
+      const matched = path.match(/^(.*?)\._items(\[[^\]]*\])/);
+      if (!matched) return;
+      const arrayKey = `${direction}:${matched[1]}`;
+      const suffix = matched[2];
+      const list = derived[arrayKey] ?? [];
+      if (suffix === '[*]') {
+        if (!list.some((item) => item.choice === 'all')) list.push({ id: `${arrayKey}_all`, choice: 'all' });
+      } else {
+        // Field Mapping 的实例下标就是方括号里的数字（`_items[2]` → index 2）。
+        const no = Number(suffix.replace(/[^0-9]/g, ''));
+        const index = Number.isFinite(no) ? Math.max(0, no) : 0;
+        if (!list.some((item) => item.choice === 'custom' && item.index === index)) list.push({ id: `${arrayKey}_${index}`, choice: 'custom', index });
+      }
+      derived[arrayKey] = list;
+    });
+    Object.entries(derived).forEach(([key, list]) => {
+      if (key.startsWith('request:') && list.some((item) => item.choice === 'custom')) {
+        derived[key] = list.filter((item) => item.choice !== 'all');
+      }
+    });
+    return derived;
+  };
   const spiRows = { request: buildRows(spiTrees.request, 'request'), response: buildRows(spiTrees.response, 'response') };
   const leafFields = [...spiRows.request, ...spiRows.response].filter((field) => field.leaf);
   const mappedPath = (field: MappingField, direction: Direction) =>
@@ -174,6 +212,9 @@ export default function ServiceFieldMappingPage() {
     setApiElementModal({ key: field.key, path, choice: previousNo ? 'custom' : 'first', index: previousNo ?? 0 });
   };
   const submitConfig = () => {
+    // D1：已选到数组元素但未完成下标 → 阻断保存。
+    const incomplete = leafFields.find((field) => field.configurable && (draft[field.key] ?? '').includes('_items') && !/\[[^\]]+\]/.test(draft[field.key] ?? ''));
+    if (incomplete) return void message.error(`Complete the array element selection for ${incomplete.path}`);
     if (!leafFields.length || (saved?.submitted && !dirtyKeys.size)) return;
     persist({ ...store, [scope]: submitMapping(saved, draft, leafFields.map((field) => field.key), dirtyKeys, timestamp(), 'Current User') });
     setMode('view');

@@ -614,7 +614,22 @@ export default function BodySchemaMappingEditor({ value = [], onChange, sourceOp
    * ★ 必须一次 emit 完成主实例更新 + 广播：若先 updateNode 再同步，第二次会基于旧
    * effectiveValue 快照重建数组，把主实例刚写入的变更覆盖回滚（表现为"自己没变、别人变了"）。
    */
-  const emitPrimarySync = (instanceParentPath: number[], mutatePrimary: (primary: BodySchemaNode) => BodySchemaNode) => {
+  /** 清除节点及其子树的来源/目标映射与数组声明（类型变更时使用）。 */
+  const clearMappingsDeep = (node: BodySchemaNode): BodySchemaNode => ({
+    ...node,
+    sourceId: undefined,
+    sourceArrayElement: undefined,
+    sourceArrayElementIndex: undefined,
+    targetMappings: undefined,
+    targetValue: undefined,
+    children: node.children?.map(clearMappingsDeep),
+  });
+  /** 在实例子树内按相对位置清理映射（与主实例同步使用）。 */
+  const clearAtRelative = (node: BodySchemaNode, relative: number[]): BodySchemaNode => {
+    if (!relative.length) return clearMappingsDeep(node);
+    return { ...node, children: node.children?.map((child, index) => index === relative[0] ? clearAtRelative(child, relative.slice(1)) : child) };
+  };
+  const emitPrimarySync = (instanceParentPath: number[], mutatePrimary: (primary: BodySchemaNode) => BodySchemaNode, clearRelative?: number[]) => {
     const siblings = getSiblings(effectiveValue, instanceParentPath);
     if (siblings.length <= 1) { emit(replaceSiblings(effectiveValue, instanceParentPath, [mutatePrimary(siblings[0])])); return; }
     const updatedPrimary = mutatePrimary(siblings[0]);
@@ -630,7 +645,11 @@ export default function BodySchemaMappingEditor({ value = [], onChange, sourceOp
         })
         : undefined,
     });
-    const next = siblings.map((instance, index) => (index === 0 ? updatedPrimary : align(updatedPrimary, instance, true)));
+    const next = siblings.map((instance, index) => {
+      if (index === 0) return updatedPrimary;
+      const aligned = align(updatedPrimary, instance, true);
+      return clearRelative ? clearAtRelative(aligned, clearRelative) : aligned;
+    });
     emit(replaceSiblings(effectiveValue, instanceParentPath, next));
   };
 
@@ -699,10 +718,18 @@ export default function BodySchemaMappingEditor({ value = [], onChange, sourceOp
     // 元素实例同步：非主实例行的 type 选择已禁用（renderNode），此处兜底拦截。
     if (isArrayItemRow(effectiveValue, path) && path[path.length - 1] !== 0) return;
     const isPrimary = isPrimaryElementInstance(effectiveValue, path);
+    const typeChanged = Boolean(node?.type) && node?.type !== nextType;
+    /** 类型变更时清除该字段（含子字段）的映射与元素声明。 */
+    const cleared: Partial<BodySchemaNode> = typeChanged
+      ? { sourceId: undefined, sourceArrayElement: undefined, sourceArrayElementIndex: undefined, targetMappings: undefined, targetValue: undefined }
+      : {};
+    /** 主实例子树内变更的相对位置（用于让跟随实例同步清理）。 */
+    const instancePath = primaryInstanceAncestor(path);
+    const clearRelative = typeChanged && instancePath ? path.slice(instancePath.length) : undefined;
     /** 主实例 type 变更 → 更新自身 + 按位置对齐广播到其余实例（单次 emit，避免旧快照覆盖）。 */
     const applyTypeChange = (updates: Partial<BodySchemaNode>) => {
-      if (!isPrimary) { updateNode(path, updates); return; }
-      emitPrimarySync(parentPath, (primary) => ({ ...primary, ...updates }));
+      if (!isPrimary) { updateNode(path, { ...updates, ...cleared }); return; }
+      emitPrimarySync(parentPath, (primary) => ({ ...primary, ...updates, ...cleared }), clearRelative);
     };
     if (['Object', 'Array'].includes(node?.type ?? '') && !['Object', 'Array'].includes(nextType) && (node?.children?.length ?? 0) > 0) {
       Modal.confirm({
