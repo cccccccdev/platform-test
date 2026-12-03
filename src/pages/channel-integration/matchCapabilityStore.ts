@@ -124,6 +124,36 @@ const cloneSeedData = (): Record<string, InboundEndpoint[]> => {
             { ...structuredClone(seedVersion), id: String(matchingId++), version: '20260122035216', name: 'Legacy Callback Undeployed', remark: 'Legacy Callback Undeployed', configStatus: 'UNDEPLOYED' as const, badges: [] },
           ]
         : [seedVersion];
+    if (endpoint.id === 'evexin_sms_status_callback') {
+      versions.push({
+        ...seedVersion,
+        id: '90',
+        version: '20261203000000',
+        name: 'EVEXIN Bulk SMS Matching',
+        remark: 'Bulk SMS demo: extract the batch request reference from the callback msgId.',
+        configStatus: 'UNDEPLOYED',
+        referenceField: 'requestReference',
+        orderMatchOperation: {
+          operation: ['custom', 'custom'],
+          config: {
+            kind: 'customScript',
+            script: [
+              'let execute = (param) => {',
+              '    // BATCH_042_8731 -> BATCH_042',
+              '    const match = typeof param === "string" ? param.match(/^(.+)_[0-9]+$/) : null;',
+              '    if (!match) throw new Error("Invalid bulk SMS callback msgId");',
+              '    return match[1];',
+              '};',
+              '',
+              'execute(param);',
+            ].join('\n'),
+          },
+        },
+        badges: [],
+        deploymentRecords: [],
+        updatedTime: '2026-12-03 00:00:00',
+      });
+    }
     const resourceVersions = { globalVariables: '20260628110000', credentials: '20260628111000' };
     return {
       ...endpoint,

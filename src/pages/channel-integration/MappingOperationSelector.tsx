@@ -366,6 +366,7 @@ export default function MappingOperationSelector({
     />}
     {conditionalOpen && <ConditionalAssignmentConfigModal
       config={conditionalConfig}
+      readOnly={readOnly}
       startFields={conditionalFields ?? []}
       targetLabel={conditionalTargetLabel}
       targetType={conditionalTargetType}

@@ -13,7 +13,7 @@
  */
 import { useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { Alert, Button, Cascader, Input, Modal, Segmented, Select, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Cascader, ConfigProvider, Input, Modal, Segmented, Select, Space, Tag, Typography } from 'antd';
 import { DeleteOutlined, DownOutlined, MinusOutlined, PlusOutlined, UpOutlined } from '@ant-design/icons';
 import MappingOperationSelector, { type MappingOperationConfig, type MappingOperationOption } from './MappingOperationSelector';
 import { operationNeedsConfig } from './operationConfigs';
@@ -50,6 +50,7 @@ interface Props {
   config?: ConditionalAssignmentConfig;
   /** 条件左值与字段取值的候选（SPI 候选树拍平后的字段列表，带 path 与 type）。 */
   startFields: ConditionalAssignmentField[];
+  readOnly?: boolean;
   /** 本行字段名（目标字段，只读展示）。 */
   targetLabel?: string;
   /** 本行目标字段声明的类型（THEN/DEFAULT 的 Target Field 右上角回显）；取不到时显示「—」。 */
@@ -109,7 +110,7 @@ const idToPath = (id?: string): string[] | undefined => {
 const operatorLabel = (operator?: string): string =>
   conditionOperatorOptions.find((option) => option.value === operator)?.label ?? '';
 
-export default function ConditionalAssignmentConfigModal({ config, startFields, targetLabel, targetType, targetUnderStar = false, operationOptions, fieldPlaceholder = 'Select SPI field', onCancel, onConfirm }: Props) {
+export default function ConditionalAssignmentConfigModal({ config, startFields, readOnly = false, targetLabel, targetType, targetUnderStar = false, operationOptions, fieldPlaceholder = 'Select SPI field', onCancel, onConfirm }: Props) {
   const fieldTree = useMemo(() => buildFieldTree(startFields), [startFields]);
   /** 左值 / 右值 / THEN 字段位于数组下时的元素选择（无 `*`）。 */
   const { pick: pickArrayElement, modal: arrayElementModal } = useArrayElementPicker();
@@ -366,6 +367,7 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
           config={condition.leftOperationConfig}
           placeholder="Optional"
           options={operationOptionsWithoutConditional}
+          readOnly={readOnly}
           fieldOptions={startFields.map((field) => ({ label: field.name ?? field.id, value: field.id }))}
           onChange={(leftOperation, leftOperationConfig) => updateCondition(branch.id, group.id, condition.id, { leftOperation, leftOperationConfig })}
         />
@@ -470,6 +472,7 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
             config={condition.rightOperationConfig}
             placeholder="Optional"
             options={operationOptionsWithoutConditional}
+            readOnly={readOnly}
             fieldOptions={startFields.map((field) => ({ label: field.name ?? field.id, value: field.id }))}
             onChange={(rightOperation, rightOperationConfig) => updateCondition(branch.id, group.id, condition.id, { rightOperation, rightOperationConfig })}
           />
@@ -561,6 +564,7 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
       value={operation}
       config={operationConfig}
       options={operationOptionsWithoutConditional}
+      readOnly={readOnly}
       placeholder="Optional"
       fieldOptions={startFields.map((field) => ({ label: field.name ?? field.id, value: field.id }))}
       onChange={onOperationChange}
@@ -577,8 +581,10 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
       okText="Confirm"
       cancelText="Cancel"
       onCancel={onCancel}
-      onOk={handleConfirm}
+      onOk={readOnly ? undefined : handleConfirm}
+      footer={readOnly ? <Button onClick={onCancel}>Close</Button> : undefined}
     >
+      <ConfigProvider componentDisabled={readOnly}>
       <div style={{ maxHeight: '66vh', overflowY: 'auto', paddingRight: 6 }}>
         <Alert
           type="info"
@@ -685,6 +691,7 @@ export default function ConditionalAssignmentConfigModal({ config, startFields, 
         )}
       </div>
       {arrayElementModal}
+      </ConfigProvider>
     </Modal>
   );
 }

@@ -1,3 +1,6 @@
+import type { ConditionalAssignmentConfig } from './conditionalAssignmentModel';
+import type { MappingOperationConfig } from './MappingOperationSelector';
+
 // Channel types
 export interface Channel {
   code: string;
@@ -56,6 +59,12 @@ export interface LegacyInboundComponent {
   config: Record<string, string | boolean>;
 }
 
+export interface OrderMatchOperation {
+  operation: string[];
+  config?: MappingOperationConfig;
+  conditionalConfig?: ConditionalAssignmentConfig;
+}
+
 export interface CapabilityDecisionVersion {
   id: string;
   version: string;
@@ -72,6 +81,7 @@ export interface CapabilityDecisionVersion {
   singleNoFieldElement?: 'first' | 'last' | 'custom';
   singleNoFieldElementIndex?: number;
   referenceField?: 'requestReference' | 'responseReference';
+  orderMatchOperation?: OrderMatchOperation;
   matchFields: string[];
   rules: MatchRule[];
   customScript?: string;

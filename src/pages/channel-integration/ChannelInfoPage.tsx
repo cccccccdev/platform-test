@@ -3,7 +3,6 @@ import {
   Alert,
   Breadcrumb,
   Button,
-  Cascader,
   Card,
   Descriptions,
   Drawer,
@@ -28,10 +27,11 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { capabilityActionOptions } from '../../mock/data';
 import { useConfigIntegrationStore } from './configIntegrationStore';
 import { useMatchCapabilityStore } from './matchCapabilityStore';
-import type { CapabilityDecisionVersion, ConfigAbility, FlowGroupVersion, InboundEndpoint, InboundRequestField } from './types';
+import type { CapabilityDecisionVersion, ConfigAbility, FlowGroupVersion, InboundEndpoint } from './types';
 import StateMachinePreviewModal, { NO_STATE_MACHINE, isNoStateMachine } from './StateMachinePreviewModal';
 import CanvasContextPanel from './CanvasContextPanel';
 import InboundPreprocessDrawer from './InboundPreprocessDrawer';
+import OrderMatchRuleFields, { type OrderMatchFields } from './OrderMatchRuleFields';
 import { ConditionNodeDrawer } from './ConditionConfigurationDrawer';
 import HttpCallDrawer from './HttpCallDrawer';
 import { InboundRequestDrawer, InboundResponseDrawer } from './InboundComponentDrawer';
@@ -191,6 +191,7 @@ interface RuntimeComponentDetail {
   endpointPath?: string;
   pathVariables?: string[];
   requestFields?: CapabilityDecisionVersion['requestFields'];
+  orderMatchFields?: OrderMatchFields;
   conditionBranches?: Array<{ name: string; target: string; summary: string }>;
   endCurrentFlow?: boolean;
 }
@@ -398,23 +399,6 @@ function isLegacyNoStateMachineCapability(bt?: string, ability?: string) {
 function valueOptions(values: string[]) {
   return values.map((value) => ({ label: value, value }));
 }
-
-const requestFieldSourceLabels: Record<InboundRequestField['source'], string> = {
-  path: 'Path Variables',
-  query: 'Query Parameters',
-  header: 'Headers',
-  body: 'Body',
-};
-
-const buildRequestFieldCascaderOptions = (requestFields: InboundRequestField[]) =>
-  (Object.entries(requestFieldSourceLabels) as Array<[InboundRequestField['source'], string]>).map(([source, label]) => ({
-    label,
-    value: source,
-    isLeaf: false,
-    children: requestFields
-      .filter((field) => field.source === source)
-      .map((field) => ({ label: field.name, value: field.name })),
-  }));
 
 function fallbackRequeryFlowName(bt: string, ability: string, action: string) {
   return `${bt} ${ability} ${action} Requery Flow`.replaceAll('_', ' ');
@@ -1086,7 +1070,10 @@ export default function ChannelInfoPage() {
   };
 
   const openRouteMatchingDetail = (endpoint: InboundEndpoint, version: CapabilityDecisionVersion) => {
-    setRuntimeDetailView({ kind: 'route-matching', endpoint, version });
+    const publishedVersion = version.draftBaseline
+      ? JSON.parse(version.draftBaseline) as CapabilityDecisionVersion
+      : version;
+    setRuntimeDetailView({ kind: 'route-matching', endpoint, version: publishedVersion });
   };
 
   const externalColumns: ColumnsType<ExternalRecord> = [
@@ -1398,6 +1385,7 @@ export default function ChannelInfoPage() {
           endpointPath: node.endpointPath,
           pathVariables: node.pathVariables,
           requestFields: node.requestFields,
+          orderMatchFields: node.orderMatchFields,
           conditionBranches: node.conditionBranches,
           endCurrentFlow: node.endCurrentFlow,
         })}
@@ -1430,7 +1418,7 @@ export default function ChannelInfoPage() {
       : version.matchType === 'order_no'
         ? [
           { id: 'preprocess', title: 'inboundPreprocess', componentCode: 'inboundPreprocess', source: 'route-matching' as const, subtitle: `Prepare matching fields · ${version.requestMessageFormat ?? 'JSON'}`, endpointPath: endpoint.url, pathVariables, data: { ...version, rules: undefined } },
-          { id: 'order', title: 'matchCapabilityByOrder', componentCode: 'matchCapabilityByOrder', source: 'route-matching' as const, subtitle: version.referenceField ? `Compare with ${version.referenceField}` : 'Order reference matching', endpointPath: endpoint.url, pathVariables, requestFields: version.requestFields, data: { matchType: version.matchType, singleNoField: version.singleNoField, referenceField: version.referenceField ?? undefined } },
+          { id: 'order', title: 'matchCapabilityByOrder', componentCode: 'matchCapabilityByOrder', source: 'route-matching' as const, subtitle: version.referenceField ? `Compare with ${version.referenceField}` : 'Order reference matching', endpointPath: endpoint.url, pathVariables, requestFields: version.requestFields, orderMatchFields: version, data: {} },
         ]
         : [
           { id: 'preprocess', title: 'inboundPreprocess', componentCode: 'inboundPreprocess', source: 'route-matching' as const, subtitle: `Prepare matching fields · ${version.requestMessageFormat ?? 'JSON'}`, endpointPath: endpoint.url, pathVariables, data: { ...version, rules: undefined } },
@@ -1706,22 +1694,14 @@ export default function ChannelInfoPage() {
 
         <Drawer
           title="matchCapabilityByOrder Configuration"
-          width={650}
+          width="min(900px, 100vw)"
           open={code === 'matchCapabilityByOrder'}
           onClose={closeRuntimeComponentDetail}
         >
           <Alert type="info" showIcon message="This component must be connected immediately after inboundPreprocess. Capability is read automatically from the matched gateway order." style={{ marginBottom: 18 }} />
-          <div style={{ color: '#8c8c8c', fontSize: 11, marginBottom: 6 }}>Common Request field</div>
-          <Cascader
-            disabled
-            value={typeof data.singleNoField === 'string' ? data.singleNoField.split(/\.(.+)/).filter(Boolean) as string[] : undefined}
-            placeholder="Select from inboundPreprocess"
-            style={{ width: '100%' }}
-            options={buildRequestFieldCascaderOptions(requestFields) as any}
-            changeOnSelect={false}
-          />
-          <div style={{ color: '#8c8c8c', fontSize: 11, margin: '14px 0 6px' }}>Compare with gateway order</div>
-          <Select disabled value={typeof data.referenceField === 'string' ? data.referenceField : undefined} placeholder="Select reference" style={{ width: '100%' }} options={[{ value: 'requestReference' }, { value: 'responseReference' }]} />
+          {detail?.orderMatchFields && (
+            <OrderMatchRuleFields configuration={detail.orderMatchFields} requestFields={requestFields} />
+          )}
         </Drawer>
 
         <Drawer

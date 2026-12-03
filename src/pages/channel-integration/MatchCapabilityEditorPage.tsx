@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DragEvent } from 'react';
-import { Alert, Button, Cascader, Divider, Drawer, Input, message, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
-import { ArrayElementModal, ArrayPathPreview, pathUnderArray } from './ArrayElementSelect';
+import { Alert, Button, Divider, Drawer, Input, message, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
+import { ArrayElementModal, pathUnderArray } from './ArrayElementSelect';
 import { ArrowLeftOutlined, CheckCircleOutlined, CloudUploadOutlined, DeleteOutlined, LockOutlined, SaveOutlined } from '@ant-design/icons';
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, addEdge, MarkerType } from '@xyflow/react';
 import type { Connection, Edge, Node } from '@xyflow/react';
@@ -16,10 +16,24 @@ import CanvasContextPanel from './CanvasContextPanel';
 import ConditionConfigurationDrawer, { ConditionNodeDrawer } from './ConditionConfigurationDrawer';
 import InboundPreprocessDrawer from './InboundPreprocessDrawer';
 import { componentsForScope } from './componentCatalog';
+import { operationNeedsConfig } from './operationConfigs';
+import OrderMatchRuleFields, { type OrderMatchFields } from './OrderMatchRuleFields';
 
 const { Text } = Typography;
 
 const EMPTY_ABILITIES: ConfigAbility[] = [];
+
+function validateOrderMatch(draft: OrderMatchFields, requestFields: InboundRequestField[]) {
+  if (!draft.singleNoField || !draft.referenceField) return 'Common Request Field and gateway order reference are required';
+  if (!requestFields.some((field) => `${field.source}.${field.name}` === draft.singleNoField)) {
+    return 'Common Request Field must be selected from inboundPreprocess fields';
+  }
+  const operation = draft.orderMatchOperation;
+  if (operation && operationNeedsConfig(operation.operation) && !operation.config && !operation.conditionalConfig) {
+    return 'Complete the Operation configuration before submitting';
+  }
+  return null;
+}
 
 function RouteMatchingSummary({
   channelCode,
@@ -72,23 +86,6 @@ const createRule = (): MatchRule => ({
   action: '',
 });
 
-const requestFieldSourceLabels: Record<InboundRequestField['source'], string> = {
-  path: 'Path Variables',
-  query: 'Query Parameters',
-  header: 'Headers',
-  body: 'Body',
-};
-
-const buildRequestFieldCascaderOptions = (requestFields: InboundRequestField[]) =>
-  (Object.entries(requestFieldSourceLabels) as Array<[InboundRequestField['source'], string]>).map(([source, label]) => ({
-    label,
-    value: source,
-    isLeaf: false,
-    children: requestFields
-      .filter((field) => field.source === source)
-      .map((field) => ({ label: field.name, value: field.name })),
-  }));
-
 export default function MatchCapabilityEditorPage() {
   const { channelCode = '', uriId = '', decisionVersionId = '' } = useParams<{ channelCode: string; uriId: string; decisionVersionId: string }>();
   const [searchParams] = useSearchParams();
@@ -106,7 +103,7 @@ export default function MatchCapabilityEditorPage() {
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(configuration?.rules[0]?.id ?? null);
   const [activeDrawer, setActiveDrawer] = useState<'preprocess' | 'condition' | 'capability' | 'order' | null>(null);
   const [capabilityDraft, setCapabilityDraft] = useState<Pick<MatchRule, 'bt' | 'ability' | 'action'>>({ bt: '', ability: '', action: '' });
-  const [orderDraft, setOrderDraft] = useState<{ singleNoField: string; singleNoFieldElement?: 'first' | 'last' | 'custom'; singleNoFieldElementIndex?: number; referenceField?: 'requestReference' | 'responseReference' }>({ singleNoField: '' });
+  const [orderDraft, setOrderDraft] = useState<OrderMatchFields>({ singleNoField: '' });
   const [orderArrayModal, setOrderArrayModal] = useState<{ path: string; choice: 'first' | 'last' | 'custom'; index: number } | null>(null);
   const [showSubmitRemark, setShowSubmitRemark] = useState(false);
   const [submitRemark, setSubmitRemark] = useState('');
@@ -213,7 +210,10 @@ export default function MatchCapabilityEditorPage() {
     if (configuration.matchType !== 'single' && configuration.requestFields.length === 0) return 'Common Request must contain at least one field';
     if (configuration.requestFields.some((field) => !field.name.trim())) return 'Every Common Request field requires a Field Name';
     if (configuration.matchType === 'single' && configuration.rules.length !== 1) return 'Single Type requires exactly one Capability Result';
-    if (configuration.matchType === 'order_no' && (configuration.requestFields.length !== 1 || !configuration.singleNoField || !configuration.referenceField)) return 'Order No requires exactly one match field and a reference type';
+    if (configuration.matchType === 'order_no') {
+      const error = validateOrderMatch(configuration, configuration.requestFields);
+      if (error) return error;
+    }
     if (configuration.matchType === 'type_field' && configuration.matchFields.length === 0) return 'Type Field requires at least one input field';
     for (const rule of configuration.rules) {
       if (!rule.bt || !rule.ability || !rule.action) return 'Every Capability Result must include BT, Ability and Action';
@@ -247,13 +247,17 @@ export default function MatchCapabilityEditorPage() {
   const btOptions = [...new Set(abilities.map((item) => item.bt))].map((value) => ({ value }));
   const selectedRule = configuration.rules.find((rule) => rule.id === selectedRuleId);
   const pathVariables = [...endpoint.url.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]);
-  const requestFieldOptions = buildRequestFieldCascaderOptions(configuration.requestFields);
-  const isConfiguredRequestField = (fieldPathValue: string) => configuration.requestFields.some((field) => fieldPath(field) === fieldPathValue);
   const openDrawer = (drawer: 'preprocess' | 'condition' | 'capability' | 'order', ruleId?: string) => {
     if (ruleId) setSelectedRuleId(ruleId);
     const rule = configuration.rules.find((item) => item.id === (ruleId ?? selectedRuleId));
     if (drawer === 'capability' && rule) setCapabilityDraft({ bt: rule.bt, ability: rule.ability, action: rule.action });
-    if (drawer === 'order') setOrderDraft({ singleNoField: configuration.singleNoField, singleNoFieldElement: configuration.singleNoFieldElement, singleNoFieldElementIndex: configuration.singleNoFieldElementIndex, referenceField: configuration.referenceField });
+    if (drawer === 'order') setOrderDraft({
+      singleNoField: configuration.singleNoField,
+      singleNoFieldElement: configuration.singleNoFieldElement,
+      singleNoFieldElementIndex: configuration.singleNoFieldElementIndex,
+      referenceField: configuration.referenceField,
+      orderMatchOperation: configuration.orderMatchOperation,
+    });
     setActiveDrawer(drawer);
   };
   return (
@@ -338,43 +342,42 @@ export default function MatchCapabilityEditorPage() {
         </div></> : <Alert type="warning" showIcon message="Select a specifyCapability component from the canvas first." />}
       </Drawer>
 
-      <Drawer title="matchCapabilityByOrder Configuration" width={650} open={activeDrawer === 'order'} onClose={() => setActiveDrawer(null)} extra={!readOnly && <Space><Button onClick={() => setActiveDrawer(null)}>Cancel</Button><Button type="primary" onClick={() => { if (!orderDraft.singleNoField || !orderDraft.referenceField) return void message.error('Common Request Field and gateway order reference are required'); if (!isConfiguredRequestField(orderDraft.singleNoField)) return void message.error('Common Request Field must be selected from inboundPreprocess fields'); update(orderDraft); setActiveDrawer(null); message.success('Order matching configuration submitted'); }}>Submit</Button></Space>}>
+      <Drawer title="matchCapabilityByOrder Configuration" width="min(900px, 100vw)" open={activeDrawer === 'order'} onClose={() => setActiveDrawer(null)} extra={!readOnly && <Space>
+        <Button onClick={() => setActiveDrawer(null)}>Cancel</Button>
+        <Button type="primary" onClick={() => {
+          const error = validateOrderMatch(orderDraft, configuration.requestFields);
+          if (error) return void message.error(error);
+          update(orderDraft);
+          setActiveDrawer(null);
+          message.success('Order matching configuration submitted');
+        }}>Submit</Button>
+      </Space>}>
         <Alert type="info" showIcon message="This component must be connected immediately after inboundPreprocess. Capability is read automatically from the matched gateway order." style={{ marginBottom: 18 }} />
-        <div style={{ color: '#8c8c8c', fontSize: 11, marginBottom: 6 }}>Common Request field</div>
-        <Cascader
-          disabled={readOnly}
-          value={orderDraft.singleNoField ? orderDraft.singleNoField.split(/\.(.+)/).filter(Boolean) as string[] : undefined}
-          placeholder="Select from inboundPreprocess"
-          style={{ width: '100%' }}
-          options={requestFieldOptions as any}
-          changeOnSelect={false}
-          onChange={(value) => {
-            const selectedPath = value.filter((item): item is string | number => item != null).join('.');
-            if (value.length !== 2 || !isConfiguredRequestField(selectedPath)) return;
-            // 字段位于数组下（路径含 `_items`）→ 立即弹窗声明取哪个元素（与 http/condition 口径一致，不含 `*`）。
-            if (pathUnderArray(selectedPath)) {
-              setOrderDraft((draft) => ({
-                ...draft,
-                singleNoField: selectedPath,
-                singleNoFieldElement: draft.singleNoFieldElement ?? 'first',
-                singleNoFieldElementIndex: typeof draft.singleNoFieldElementIndex === 'number' ? draft.singleNoFieldElementIndex : 0,
-              }));
-              setOrderArrayModal({ path: selectedPath, choice: orderDraft.singleNoFieldElement ?? 'first', index: typeof orderDraft.singleNoFieldElementIndex === 'number' ? orderDraft.singleNoFieldElementIndex : 0 });
+        <OrderMatchRuleFields
+          configuration={orderDraft}
+          requestFields={configuration.requestFields}
+          onSourceChange={readOnly ? undefined : (singleNoField) => {
+            if (pathUnderArray(singleNoField)) {
+              const choice = orderDraft.singleNoFieldElement ?? 'first';
+              const index = orderDraft.singleNoFieldElementIndex ?? 0;
+              setOrderDraft((draft) => ({ ...draft, singleNoField, singleNoFieldElement: choice, singleNoFieldElementIndex: index }));
+              setOrderArrayModal({ path: singleNoField, choice, index });
             } else {
-              setOrderDraft((draft) => ({ ...draft, singleNoField: selectedPath, singleNoFieldElement: undefined, singleNoFieldElementIndex: undefined }));
+              setOrderDraft((draft) => ({ ...draft, singleNoField, singleNoFieldElement: undefined, singleNoFieldElementIndex: undefined }));
             }
           }}
+          onArrayElementClick={readOnly ? undefined : () => setOrderArrayModal({
+            path: orderDraft.singleNoField,
+            choice: orderDraft.singleNoFieldElement ?? 'first',
+            index: orderDraft.singleNoFieldElementIndex ?? 0,
+          })}
+          onOperationChange={readOnly ? undefined : (orderMatchOperation) => {
+            setOrderDraft((draft) => ({ ...draft, orderMatchOperation }));
+          }}
+          onReferenceChange={readOnly ? undefined : (referenceField) => {
+            setOrderDraft((draft) => ({ ...draft, referenceField }));
+          }}
         />
-        {orderDraft.singleNoField && pathUnderArray(orderDraft.singleNoField) && (
-          <div style={{ marginTop: 2, fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#8c8c8c', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <ArrayPathPreview path={orderDraft.singleNoField} choice={orderDraft.singleNoFieldElement ?? 'first'} index={orderDraft.singleNoFieldElementIndex} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} />
-            <Button type="link" size="small" disabled={readOnly} style={{ padding: 0, height: 'auto', fontSize: 11 }} onClick={() => setOrderArrayModal({ path: orderDraft.singleNoField, choice: orderDraft.singleNoFieldElement ?? 'first', index: typeof orderDraft.singleNoFieldElementIndex === 'number' ? orderDraft.singleNoFieldElementIndex : 0 })}>
-              {orderDraft.singleNoFieldElement ? 'Change' : 'Select element'}
-            </Button>
-          </div>
-        )}
-        <div style={{ color: '#8c8c8c', fontSize: 11, margin: '14px 0 6px' }}>Compare with gateway order</div>
-        <Select disabled={readOnly} value={orderDraft.referenceField} placeholder="Select reference" style={{ width: '100%' }} options={[{ value: 'requestReference' }, { value: 'responseReference' }]} onChange={(referenceField) => setOrderDraft((draft) => ({ ...draft, referenceField }))} />
         <ArrayElementModal
           open={orderArrayModal !== null}
           path={orderArrayModal?.path ?? ''}
