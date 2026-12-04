@@ -21,6 +21,7 @@ export const mappingOperationOptions = [
     value: 'format',
     children: [
       { label: 'String to date', value: 'string-to-date' },
+      { label: 'Date To String', value: 'date-to-string' },
       { label: 'All to String', value: 'all-to-string' },
       { label: 'String to Integer', value: 'string-to-integer' },
       { label: 'Field Concat', value: 'field-concat' },

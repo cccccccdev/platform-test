@@ -5,6 +5,8 @@ import {
   concatRuleOptions,
   createTypeConvertRow,
   customScriptTemplate,
+  dateToStringFormatOptions,
+  dateToStringTimeZoneOptions,
   defaultOperationConfig,
   stringFieldTypeOptions,
   type OperationConfig,
@@ -81,6 +83,9 @@ export default function OperationConfigModal({ open, kind, config, fieldOptions 
           stringFieldType: values.stringFieldType,
           customFormatValue: values.customFormat ? values.customFormatValue : undefined,
         };
+        break;
+      case 'dateToString':
+        next = { kind, stringFieldType: values.stringFieldType, timeZone: values.timeZone };
         break;
       default:
         return;
@@ -166,6 +171,24 @@ export default function OperationConfigModal({ open, kind, config, fieldOptions 
             </Form.Item>
             <Form.Item name="stringFieldType" label="StringFieldType" rules={[{ required: true, message: 'Select the string field type' }]} style={{ marginBottom: 0 }}>
               <Select options={stringFieldTypeOptions} placeholder="Please Select" />
+            </Form.Item>
+          </>
+        );
+      case 'dateToString':
+        // 只有「输出格式 + 时区」两项，无 Custom Format：不开放自由 pattern。
+        return (
+          <>
+            <Form.Item name="stringFieldType" label="Output Format" rules={[{ required: true, message: 'Select the output format' }]}>
+              <Select options={dateToStringFormatOptions} placeholder="Please Select" />
+            </Form.Item>
+            <Form.Item
+              name="timeZone"
+              label="Time Zone"
+              rules={[{ required: true, message: 'Select the time zone' }]}
+              extra="Date and time values are converted to this time zone before formatting. Formats without a time part still ignore it."
+              style={{ marginBottom: 0 }}
+            >
+              <Select options={dateToStringTimeZoneOptions} placeholder="Please Select" showSearch />
             </Form.Item>
           </>
         );
