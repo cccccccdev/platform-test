@@ -13,10 +13,61 @@ const librarySubToNode = (sub: FieldLibrarySubField): SpiFieldNode => sub.isArra
   ? { id: libraryNodeId('_items'), name: '_items', type: sub.type, description: sub.description, required: false, extension: true, libraryLocked: true, children: sub.subFields.filter((child) => !child.isArrayItem).map(librarySubToNode) }
   : { id: libraryNodeId(sub.name), name: sub.name, type: sub.type, description: sub.description, required: false, extension: true, libraryLocked: true, children: sub.subFields.filter((child) => !child.isArrayItem).map(librarySubToNode) };
 
-function libraryRecordToNode(record: FieldLibraryRecord): SpiFieldNode {
+/**
+ * The sub fields a library record exposes for selective carry-over:
+ * - Object record  -> its own sub fields;
+ * - Array record whose _items element is Object -> that element's sub fields;
+ * - anything else  -> [] (nothing to select, carry the record as-is).
+ * Keys are relative paths ("payerAccount.bankCode") so nested Object children are selectable.
+ */
+function selectableSubFields(record: FieldLibraryRecord): FieldLibrarySubField[] {
+  if (record.type === 'Object') return record.subFields.filter((sub) => !sub.isArrayItem);
+  if (record.type === 'Array') {
+    const item = record.subFields.find((sub) => sub.isArrayItem);
+    if (item?.type === 'Object') return item.subFields.filter((sub) => !sub.isArrayItem);
+  }
+  return [];
+}
+
+/** Rebuild a library sub field keeping only the branches that lead to a selected leaf. */
+function pruneSubField(sub: FieldLibrarySubField, prefix: string, selected: Set<string>): FieldLibrarySubField | null {
+  const path = prefix ? `${prefix}.${sub.name}` : sub.name;
+  // Only leaves are selectable, so a selected path always means "take this field as a whole".
+  if (selected.has(path)) return sub;
+  const kept = sub.subFields
+    .filter((child) => !child.isArrayItem)
+    .map((child) => pruneSubField(child, path, selected))
+    .filter((child): child is FieldLibrarySubField => child !== null);
+  return kept.length ? { ...sub, subFields: kept } : null;
+}
+
+function libraryRecordToNode(record: FieldLibraryRecord, selected?: Set<string>): SpiFieldNode {
+  // Array of Object: the auto _items element carries the selected sub fields.
   const item = record.subFields.find((sub) => sub.isArrayItem);
-  const nonItem = record.subFields.filter((sub) => !sub.isArrayItem);
-  const children = record.type === 'Array' && item ? [librarySubToNode(item)] : nonItem.map(librarySubToNode);
+  if (record.type === 'Array' && item) {
+    const itemSubFields = selected
+      ? item.subFields
+        .filter((sub) => !sub.isArrayItem)
+        .map((sub) => pruneSubField(sub, record.name, selected))
+        .filter((sub): sub is FieldLibrarySubField => sub !== null)
+      : item.subFields.filter((sub) => !sub.isArrayItem);
+    return {
+      id: libraryNodeId(record.name),
+      name: record.name,
+      type: record.type,
+      description: record.description,
+      required: false,
+      extension: true,
+      libraryLocked: true,
+      children: [{ id: libraryNodeId('_items'), name: '_items', type: item.type, description: item.description, required: false, extension: true, libraryLocked: true, children: itemSubFields.map(librarySubToNode) }],
+    };
+  }
+  // Selected paths are rooted at the record name ("payer.payerId"), so prune from there.
+  const children = record.subFields
+    .filter((sub) => !sub.isArrayItem)
+    .map((sub) => (selected ? pruneSubField(sub, record.name, selected) : sub))
+    .filter((sub): sub is FieldLibrarySubField => sub !== null)
+    .map(librarySubToNode);
   return {
     id: libraryNodeId(record.name),
     name: record.name,
@@ -34,6 +85,257 @@ type DragState = { parentId: string | null; nodeId: string } | null;
 const countTemplateChildren = (node: SpiFieldNode): number => node.children.reduce(
   (count, child) => count + (child.extension ? 0 : 1 + countTemplateChildren(child)), 0,
 );
+
+/**
+ * Resolve the children of a container by walking its dotted path.
+ * The first segment names the record itself (its root field), later segments walk
+ * down through Object children; an Array hops through its _items element.
+ */
+function resolveSubFields(record: FieldLibraryRecord, path: string): FieldLibrarySubField[] {
+  const childrenOf = (field: FieldLibrarySubField): FieldLibrarySubField[] => {
+    // An Array's children live under its auto _items element.
+    const item = field.type === 'Array' ? field.subFields.find((sub) => sub.isArrayItem) : undefined;
+    return (item || field).subFields.filter((sub) => !sub.isArrayItem);
+  };
+  // The record itself plays the role of the root field, so start from its own shape.
+  const rootField: FieldLibrarySubField = { name: record.name, type: record.type, description: record.description, subFields: record.subFields };
+  let resolved: FieldLibrarySubField | undefined = rootField;
+  for (const segment of path.split('.')) {
+    if (!resolved) return [];
+    if (segment !== resolved.name) {
+      const next: FieldLibrarySubField | undefined = childrenOf(resolved).find((sub) => sub.name === segment);
+      if (!next) return [];
+      resolved = next;
+    }
+  }
+  return resolved ? childrenOf(resolved) : [];
+}
+
+/**
+ * Merge incoming library children into the ones a field already has.
+ * Fields that already exist (same name + type) keep their node but absorb any
+ * missing grandchildren, so re-picking the same Object adds only the new sub fields.
+ */
+function mergeChildren(existing: SpiFieldNode[], incoming: SpiFieldNode[]): SpiFieldNode[] {
+  const merged = [...existing];
+  for (const candidate of incoming) {
+    const index = merged.findIndex((node) => node.name === candidate.name && node.type === candidate.type);
+    if (index < 0) {
+      // Preserve the library's field order by appending at the end.
+      merged.push(candidate);
+      continue;
+    }
+    const target = merged[index];
+    merged[index] = { ...target, children: mergeChildren(target.children, candidate.children) };
+  }
+  return merged;
+}
+
+interface CascadingLibraryPickerProps {
+  /** Root scope: the full Field Library. */
+  records?: FieldLibraryRecord[];
+  /** Sub scope: only the sub fields of one Object record (when adding under that Object). */
+  record?: FieldLibraryRecord;
+  scope: 'root' | 'sub';
+  placeholder?: string;
+  onConfirm: (record: FieldLibraryRecord, paths?: Set<string>) => void;
+}
+
+interface PanelRow {
+  /** Stable identity for the row, including its column path. */
+  key: string;
+  /** Path relative to the record that opened the column ("" for the root column). */
+  parentPath: string;
+  label: string;
+  type: string;
+  record: FieldLibraryRecord;
+  /** True for Object / Array of Object rows: hovering opens the next column. */
+  expandable: boolean;
+  /**
+   * Column depth: 0 = root column (pick on click, no checkbox), >= 1 = inside an
+   * Object, where leaf rows carry a checkbox so several sub fields can be ticked.
+   */
+  depth: number;
+  disabled: boolean;
+}
+
+/**
+ * Inline cascading selector modelled after the flow field picker.
+ *
+ * Each column shows one level of fields. Container rows (Object, Array of Object)
+ * open the next column to the right on hover; only leaf rows carry a checkbox, and
+ * ticking happens right in front of the leaf's own name. Selecting a leaf in the
+ * first column carries that field out as-is.
+ */
+function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm }: CascadingLibraryPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [columns, setColumns] = useState<PanelRow[][]>([]);
+  const [activeKeys, setActiveKeys] = useState<string[]>([]);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [targetRecord, setTargetRecord] = useState<FieldLibraryRecord | undefined>(undefined);
+  const [query, setQuery] = useState('');
+
+  const selectedName = activeKeys.length ? activeKeys[activeKeys.length - 1].split('>').slice(-1)[0] : '';
+
+  const toRows = (subFields: FieldLibrarySubField[], parentPath: string, ownerKey: string, ownerRecord: FieldLibraryRecord, depth: number): PanelRow[] =>
+    subFields.filter((sub) => !sub.isArrayItem).map((sub) => {
+      const expandable = (sub.type === 'Object' || sub.type === 'Array') && sub.subFields.some((child) => !child.isArrayItem);
+      return {
+        key: `${ownerKey}>${sub.name}`,
+        parentPath,
+        label: sub.name,
+        type: sub.type,
+        record: ownerRecord,
+        expandable,
+        depth,
+        disabled: false,
+      };
+    });
+
+  const buildRootColumn = (keyword: string): PanelRow[] => (records || [])
+    .filter((item) => !keyword || item.name.toLowerCase().includes(keyword.toLowerCase()))
+    .map((item) => {
+      const selectable = selectableSubFields(item);
+      return {
+        key: item.key,
+        parentPath: '',
+        label: item.name,
+        type: item.type,
+        record: item,
+        expandable: selectable.length > 0,
+        depth: 0,
+        disabled: false,
+      };
+    });
+
+  const resetAll = () => {
+    setColumns([]);
+    setActiveKeys([]);
+    setChecked(new Set());
+    setTargetRecord(undefined);
+    setQuery('');
+  };
+
+  const openPicker = () => {
+    setOpen(true);
+    resetAll();
+    if (scope === 'sub' && record) {
+      setColumns([toRows(selectableSubFields(record), '', record.key, record, 1)]);
+      setTargetRecord(record);
+    } else {
+      setColumns([buildRootColumn('')]);
+    }
+  };
+
+  const close = () => {
+    setOpen(false);
+    resetAll();
+  };
+
+  /** Hovering a container row opens its column; hovering a leaf only highlights it. */
+  const activate = (row: PanelRow, columnIndex: number) => {
+    if (row.disabled) return;
+    setActiveKeys([...activeKeys.slice(0, columnIndex), row.key]);
+    if (!row.expandable) {
+      setColumns(columns.slice(0, columnIndex + 1));
+      return;
+    }
+    // Walk the row's path inside its owning record to get that container's children.
+    const containerPath = row.parentPath ? `${row.parentPath}.${row.label}` : row.label;
+    const columnSubFields = resolveSubFields(row.record, containerPath);
+    const nextColumns = columns.slice(0, columnIndex + 1);
+    if (columnSubFields.length === 0) {
+      nextColumns[columnIndex + 1] = [];
+      setColumns(nextColumns);
+      return;
+    }
+    setTargetRecord(row.record);
+    nextColumns[columnIndex + 1] = toRows(columnSubFields, containerPath, row.key, row.record, columnIndex + 1);
+    setColumns(nextColumns);
+  };
+
+  const toggle = (path: string) => setChecked((current) => {
+    const next = new Set(current);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return next;
+  });
+
+  const confirmChecked = () => {
+    if (!targetRecord) return;
+    const picked = new Set(checked);
+    if (picked.size === 0) {
+      message.warning('Select at least one sub field to bring out.');
+      return;
+    }
+    onConfirm(targetRecord, picked);
+    close();
+  };
+
+  const pickLeaf = (row: PanelRow) => {
+    if (row.disabled) return;
+    onConfirm(row.record, new Set([row.parentPath ? `${row.parentPath}.${row.label}` : row.label]));
+    close();
+  };
+
+  const body = <div className="capability-spi-cascade" onMouseDown={(event) => event.stopPropagation()}>
+    <div className="capability-spi-cascade-columns">
+      {columns.map((rows, columnIndex) => rows.length > 0 && <div key={columnIndex} className="capability-spi-cascade-column">
+        {columnIndex === 0 && <div className="capability-spi-cascade-search">
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setColumns([buildRootColumn(event.target.value)]); setActiveKeys([]); }} placeholder="Search" aria-label="Search field library" />
+        </div>}
+        <div className="capability-spi-cascade-list">
+          {rows.map((row) => {
+            const active = activeKeys[columnIndex] === row.key;
+            const rowPath = row.parentPath ? `${row.parentPath}.${row.label}` : row.label;
+            // Root-column fields are picked on click; inside an Object, leaf rows
+            // carry a checkbox so several sub fields can be ticked before confirming.
+            const tickable = !row.expandable && row.depth >= 1;
+            return <div
+              key={row.key}
+              className={`capability-spi-cascade-row ${active ? 'active' : ''} ${row.disabled ? 'disabled' : ''}`}
+              onMouseEnter={() => activate(row, columnIndex)}
+              onClick={() => { if (!row.expandable) pickLeaf(row); }}
+            >
+              {tickable ? <input
+                type="checkbox"
+                className="capability-spi-cascade-check"
+                checked={checked.has(rowPath)}
+                disabled={row.disabled}
+                aria-label={`${row.label} selected`}
+                onClick={(event) => event.stopPropagation()}
+                onChange={() => toggle(rowPath)}
+              /> : <span className="capability-spi-cascade-check-spacer" aria-hidden />}
+              <span className="capability-spi-cascade-name">{row.label}</span>
+              {row.expandable
+                ? <span className="capability-spi-cascade-arrow" aria-hidden>›</span>
+                : <span className="capability-spi-cascade-type">{row.type}</span>}
+            </div>;
+          })}
+          {rows.length === 0 && <div className="capability-spi-cascade-empty">No field</div>}
+        </div>
+      </div>)}
+    </div>
+    {targetRecord && <div className="capability-spi-cascade-actions">
+      <span className="capability-spi-cascade-count">{checked.size} selected</span>
+      <Button size="small" type="primary" onClick={confirmChecked}>Confirm</Button>
+    </div>}
+  </div>;
+
+  return <Popover
+    trigger="click"
+    placement="bottomLeft"
+    arrow={false}
+    open={open}
+    onOpenChange={(next) => (next ? openPicker() : close())}
+    content={body}
+    classNames={{ root: 'capability-spi-cascade-popup' }}
+  >
+    <button type="button" className="capability-spi-cascade-trigger" aria-label={placeholder}>
+      <span className={selectedName ? '' : 'capability-spi-cascade-placeholder'}>{selectedName || placeholder || 'Select field'}</span>
+      <CaretRightOutlined rotate={90} />
+    </button>
+  </Popover>;
+}
 
 interface Props {
   title: string;
@@ -130,6 +432,24 @@ export default function SpiSchemaTree({ title, fields, catalog, customRoot = fal
     const parentLibraryObject = parentNode?.type === 'Object'
       ? libraryRecords.find((record) => record.name === parentNode.name && record.type === 'Object')
       : undefined;
+    // Sub field paths already present under this row's parent, so the hover picker can block duplicates.
+    const pickSubFields = (record: FieldLibraryRecord, selectedPaths: Set<string>) => {
+      const picked = libraryRecordToNode(record, selectedPaths);
+      // If this sibling already exists (same name + type), merge the newly ticked sub
+      // fields into it instead of creating a second, half-empty copy of the same field.
+      const siblings = parentId ? findNode(fields, parentId)?.children || [] : fields;
+      const existing = siblings.find((sibling) => sibling.id !== node.id && sibling.name === picked.name && sibling.type === picked.type);
+      if (!existing) {
+        onChange(updateNodeTree(fields, node.id, () => picked));
+        setNewFieldId(undefined);
+        return;
+      }
+      // Drop the placeholder row and append the not-yet-present children to the existing field.
+      const merged = mergeChildren(existing.children, picked.children);
+      const withoutPlaceholder = updateNodeTree(fields, node.id, () => null);
+      onChange(updateNodeTree(withoutPlaceholder, existing.id, (target) => ({ ...target, children: merged })));
+      setNewFieldId(undefined);
+    };
     return <div key={node.id}>
       <div className={`capability-spi-tree-row ${isContainer ? 'container' : ''} ${dragState?.nodeId === node.id ? 'dragging' : ''}`} role="row"
         onDragOver={(event) => { if (dragState && parentId === dragState.parentId && node.extension && !isArrayItem) event.preventDefault(); }}
@@ -138,28 +458,19 @@ export default function SpiSchemaTree({ title, fields, catalog, customRoot = fal
           {editing && node.extension && (parentId !== null || customRoot) && !isArrayItem ? <Tooltip title="Drag to reorder at this level"><span className="capability-spi-drag-handle" draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; setDragState({ parentId, nodeId: node.id }); }} onDragEnd={() => setDragState(null)}><HolderOutlined /></span></Tooltip> : <span className="capability-spi-drag-spacer" />}
           {isContainer ? <button type="button" className="capability-spi-tree-toggle" aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${node.name}`} aria-expanded={!isCollapsed} onClick={() => toggle(node.id)}>{isCollapsed ? <CaretRightOutlined /> : <CaretDownOutlined />}</button> : <span className="capability-spi-tree-toggle-spacer" />}
           {editing && node.templatePlaceholder ? <Select autoFocus={node.id === newFieldId} placeholder="Select template field" aria-label="Select template field" options={availableTemplates.map((candidate) => ({ label: `${candidate.name} · ${candidate.type}`, value: candidate.id }))} onChange={(id) => { const candidate = availableTemplates.find((item) => item.id === id); if (candidate) onChange(updateNodeTree(fields, node.id, () => withoutBusinessFields([candidate])[0])); setNewFieldId(undefined); }} />
-            : editing && node.libraryPick && !isArrayItem ? <Select
-              showSearch
-              autoFocus={node.id === newFieldId}
-              placeholder="Select from Field Library"
-              aria-label="Select field from library"
-              optionFilterProp="label"
-              popupMatchSelectWidth={false}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={parentLibraryObject
-                ? parentLibraryObject.subFields.filter((sub) => !sub.isArrayItem).map((sub) => ({ label: `${sub.name} · ${sub.type}`, value: sub.name }))
-                : libraryRecords.map((record) => ({ label: `${record.name} · ${record.type}`, value: record.key }))}
-              onChange={(value) => {
-                if (parentLibraryObject) {
-                  const sub = parentLibraryObject.subFields.find((item) => item.name === value && !item.isArrayItem);
-                  if (sub) onChange(updateNodeTree(fields, node.id, () => librarySubToNode(sub)));
-                } else {
-                  const record = libraryRecords.find((item) => item.key === value);
-                  if (record) onChange(updateNodeTree(fields, node.id, () => libraryRecordToNode(record)));
-                }
-                setNewFieldId(undefined);
-              }}
-            />
+            : editing && node.libraryPick && !isArrayItem ? (parentLibraryObject
+              ? <CascadingLibraryPicker
+                record={parentLibraryObject}
+                scope="sub"
+                placeholder={`Select sub field of ${parentLibraryObject.name}`}
+                onConfirm={(_, paths) => pickSubFields(parentLibraryObject, paths || new Set<string>([parentLibraryObject.name]))}
+              />
+              : <CascadingLibraryPicker
+                records={libraryRecords}
+                scope="root"
+                placeholder="Select from Field Library"
+                onConfirm={(record, paths) => (paths ? pickSubFields(record, paths) : onChange(updateNodeTree(fields, node.id, () => libraryRecordToNode(record))))}
+              />)
             : editing && node.extension && !node.libraryLocked && !isArrayItem ? <Input autoFocus={node.id === newFieldId} value={node.name} placeholder="Field name" aria-label={`${node.name || 'New'} field name`} onChange={(event) => onChange(updateNodeTree(fields, node.id, (current) => ({ ...current, name: event.target.value })))} /> : <span className="capability-spi-fixed-name" title={node.name}>{node.name}</span>}
         </div>
         <div role="cell">{editing && node.extension ? <Select value={node.type} options={isArrayItem ? FIELD_TYPES.filter((item) => item.value !== 'Array') : FIELD_TYPES} aria-label={`${node.name} field type`} onChange={(type) => changeType(node, type)} /> : node.type || '—'}</div>
@@ -185,7 +496,7 @@ export default function SpiSchemaTree({ title, fields, catalog, customRoot = fal
           ><Button type="text" size="small" icon={<DeleteOutlined />} aria-label={`Delete ${node.name || 'field'}`} /></Popconfirm>}
         </div>}
       </div>
-      {isContainer && !isCollapsed && node.children.map((child) => render(child, depth + 1, node.id))}
+      {isContainer && !isCollapsed && node.children.length > 0 && node.children.map((child) => render(child, depth + 1, node.id))}
     </div>;
   };
 

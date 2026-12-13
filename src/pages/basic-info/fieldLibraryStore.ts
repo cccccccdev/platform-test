@@ -66,6 +66,48 @@ export const initialFieldLibraryRecords: FieldLibraryRecord[] = [
     operator: '冯启航 Felix',
     operationTime: '2026-09-15 07:12:33',
   },
+  {
+    key: 'payer',
+    name: 'payer',
+    type: 'Object',
+    description: 'Payer information of the order',
+    subFields: [
+      { name: 'payerId', type: 'String', description: 'Payer identifier', subFields: [] },
+      { name: 'payerName', type: 'String', description: 'Payer display name', subFields: [] },
+      { name: 'payerPhone', type: 'String', description: 'Payer mobile number', subFields: [] },
+      {
+        name: 'payerAccount',
+        type: 'Object',
+        description: 'Payer bank account',
+        subFields: [
+          { name: 'bankCode', type: 'String', description: 'Bank code', subFields: [] },
+          { name: 'accountNo', type: 'String', description: 'Account number', subFields: [] },
+        ],
+      },
+    ],
+    operator: 'yimin.dai@palmpay-inc.com',
+    operationTime: '2026-11-20 03:18:47',
+  },
+  {
+    key: 'goodsList',
+    name: 'goodsList',
+    type: 'Array',
+    description: 'Goods lines contained in the order (array of Object)',
+    subFields: [{
+      name: ARRAY_ITEM_FIELD,
+      type: 'Object',
+      description: 'Array element',
+      isArrayItem: true,
+      subFields: [
+        { name: 'goodsId', type: 'String', description: 'Goods identifier', subFields: [] },
+        { name: 'goodsName', type: 'String', description: 'Goods display name', subFields: [] },
+        { name: 'unitPrice', type: 'BigDecimal', description: 'Unit price', subFields: [] },
+        { name: 'quantity', type: 'Integer', description: 'Purchased quantity', subFields: [] },
+      ],
+    }],
+    operator: '冯启航 Felix',
+    operationTime: '2026-11-20 03:22:05',
+  },
 ];
 
 // ---------------------------------------------------------------------------
