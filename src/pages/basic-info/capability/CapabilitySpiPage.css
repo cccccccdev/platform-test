@@ -456,3 +456,4 @@
   border-top: 1px solid #f0f0f0;
 }
 .capability-spi-cascade-count { margin-right: auto; font-size: 12px; color: #9a9aa6; }
+.capability-spi-cascade-action-buttons { display: flex; align-items: center; gap: 4px; }

@@ -131,15 +131,81 @@ function mergeChildren(existing: SpiFieldNode[], incoming: SpiFieldNode[]): SpiF
   return merged;
 }
 
+/**
+ * Children of a library field, hopping through an Array's _items element so callers
+ * see a uniform "container -> children" view.
+ */
+function libraryChildrenOf(field: FieldLibrarySubField): FieldLibrarySubField[] {
+  const item = field.type === 'Array' ? field.subFields.find((sub) => sub.isArrayItem) : undefined;
+  return (item || field).subFields.filter((sub) => !sub.isArrayItem);
+}
+
+/**
+ * Drop sub fields that are already present under the target Object.
+ * A container survives while it still has a missing descendant, and only the missing
+ * branches are offered — so a partly-filled Object can be completed without the
+ * picker re-listing what the user already carried out.
+ */
+function filterExistingSubFields(subFields: FieldLibrarySubField[], prefix: string, existing: Set<string>): FieldLibrarySubField[] {
+  const kept: FieldLibrarySubField[] = [];
+  for (const sub of subFields) {
+    if (sub.isArrayItem) continue;
+    const path = prefix ? `${prefix}.${sub.name}` : sub.name;
+    const children = libraryChildrenOf(sub);
+    if (children.length === 0) {
+      if (!existing.has(path)) kept.push(sub);
+      continue;
+    }
+    const remaining = filterExistingSubFields(children, path, existing);
+    if (remaining.length > 0) kept.push({ ...sub, subFields: remaining });
+  }
+  return kept;
+}
+
+/** All available leaf paths under a library field tree, record-rooted and skipping existing ones. */
+function collectLeafPaths(subFields: FieldLibrarySubField[], prefix: string, existing: Set<string>): string[] {
+  const paths: string[] = [];
+  for (const sub of subFields) {
+    if (sub.isArrayItem) continue;
+    const path = prefix ? `${prefix}.${sub.name}` : sub.name;
+    const children = libraryChildrenOf(sub);
+    if (children.length === 0) {
+      if (!existing.has(path)) paths.push(path);
+    } else {
+      paths.push(...collectLeafPaths(children, path, existing));
+    }
+  }
+  return paths;
+}
+
+/** Collect the dotted paths already present in a field tree, skipping Array _items segments. */
+function collectExistingPaths(nodes: SpiFieldNode[], prefix: string, excludeId: string, into: Set<string>): void {
+  for (const child of nodes) {
+    if (child.id === excludeId) continue;
+    if (child.name === '_items') {
+      collectExistingPaths(child.children, prefix, excludeId, into);
+      continue;
+    }
+    const path = prefix ? `${prefix}.${child.name}` : child.name;
+    into.add(path);
+    collectExistingPaths(child.children, path, excludeId, into);
+  }
+}
+
 interface CascadingLibraryPickerProps {
   /** Root scope: the full Field Library. */
   records?: FieldLibraryRecord[];
   /** Sub scope: only the sub fields of one Object record (when adding under that Object). */
   record?: FieldLibraryRecord;
   scope: 'root' | 'sub';
+  /** Record-rooted paths already present under the target, filtered out of the options. */
+  existingPaths?: Set<string>;
   placeholder?: string;
   onConfirm: (record: FieldLibraryRecord, paths?: Set<string>) => void;
 }
+
+/** Maximum Object nesting depth. Level 1 is the library record itself; Array does not consume a level. */
+const MAX_OBJECT_LEVEL = 7;
 
 interface PanelRow {
   /** Stable identity for the row, including its column path. */
@@ -156,6 +222,8 @@ interface PanelRow {
    * Object, where leaf rows carry a checkbox so several sub fields can be ticked.
    */
   depth: number;
+  /** Object nesting level of this row (record itself = 1). */
+  level: number;
   disabled: boolean;
 }
 
@@ -167,7 +235,7 @@ interface PanelRow {
  * ticking happens right in front of the leaf's own name. Selecting a leaf in the
  * first column carries that field out as-is.
  */
-function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm }: CascadingLibraryPickerProps) {
+function CascadingLibraryPicker({ records, record, scope, existingPaths, placeholder, onConfirm }: CascadingLibraryPickerProps) {
   const [open, setOpen] = useState(false);
   const [columns, setColumns] = useState<PanelRow[][]>([]);
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
@@ -177,18 +245,22 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
 
   const selectedName = activeKeys.length ? activeKeys[activeKeys.length - 1].split('>').slice(-1)[0] : '';
 
-  const toRows = (subFields: FieldLibrarySubField[], parentPath: string, ownerKey: string, ownerRecord: FieldLibraryRecord, depth: number): PanelRow[] =>
+  const toRows = (subFields: FieldLibrarySubField[], parentPath: string, ownerKey: string, ownerRecord: FieldLibraryRecord, depth: number, level: number): PanelRow[] =>
     subFields.filter((sub) => !sub.isArrayItem).map((sub) => {
-      const expandable = (sub.type === 'Object' || sub.type === 'Array') && sub.subFields.some((child) => !child.isArrayItem);
+      const hasChildren = (sub.type === 'Object' || sub.type === 'Array') && sub.subFields.some((child) => !child.isArrayItem);
+      // A container on the last allowed level cannot expand, and must not be picked as a
+      // whole either — that would write its children one level past the limit.
+      const overLevel = hasChildren && level >= MAX_OBJECT_LEVEL;
       return {
         key: `${ownerKey}>${sub.name}`,
         parentPath,
         label: sub.name,
         type: sub.type,
         record: ownerRecord,
-        expandable,
+        expandable: hasChildren && !overLevel,
         depth,
-        disabled: false,
+        level,
+        disabled: overLevel,
       };
     });
 
@@ -202,8 +274,9 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
         label: item.name,
         type: item.type,
         record: item,
-        expandable: selectable.length > 0,
+        expandable: selectable.length > 0 && 1 < MAX_OBJECT_LEVEL,
         depth: 0,
+        level: 1,
         disabled: false,
       };
     });
@@ -220,7 +293,12 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
     setOpen(true);
     resetAll();
     if (scope === 'sub' && record) {
-      setColumns([toRows(selectableSubFields(record), '', record.key, record, 1)]);
+      // Root the paths at the record name so the same key space is used everywhere
+      // (pruneSubField, checked keys and pick-order all agree on "payer.payerAccount.bankCode").
+      // Fields already carried out are not offered again.
+      const available = filterExistingSubFields(selectableSubFields(record), record.name, existingPaths || new Set<string>());
+      // Sub scope starts at level 2: the parent Object is level 1.
+      setColumns([toRows(available, record.name, record.key, record, 1, 2)]);
       setTargetRecord(record);
     } else {
       setColumns([buildRootColumn('')]);
@@ -242,7 +320,10 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
     }
     // Walk the row's path inside its owning record to get that container's children.
     const containerPath = row.parentPath ? `${row.parentPath}.${row.label}` : row.label;
-    const columnSubFields = resolveSubFields(row.record, containerPath);
+    // Same filter as the first column: only offer what is not already under this Object.
+    const columnSubFields = scope === 'sub'
+      ? filterExistingSubFields(resolveSubFields(row.record, containerPath), containerPath, existingPaths || new Set<string>())
+      : resolveSubFields(row.record, containerPath);
     const nextColumns = columns.slice(0, columnIndex + 1);
     if (columnSubFields.length === 0) {
       nextColumns[columnIndex + 1] = [];
@@ -250,7 +331,7 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
       return;
     }
     setTargetRecord(row.record);
-    nextColumns[columnIndex + 1] = toRows(columnSubFields, containerPath, row.key, row.record, columnIndex + 1);
+    nextColumns[columnIndex + 1] = toRows(columnSubFields, containerPath, row.key, row.record, columnIndex + 1, row.level + 1);
     setColumns(nextColumns);
   };
 
@@ -271,6 +352,13 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
     close();
   };
 
+  // Leaves that Select all may tick: everything still available under the target
+  // record, minus the sub fields already carried out.
+  const selectableLeafPaths = targetRecord
+    ? collectLeafPaths(selectableSubFields(targetRecord), targetRecord.name, existingPaths || new Set<string>())
+    : [];
+  const allSelected = selectableLeafPaths.length > 0 && selectableLeafPaths.every((path) => checked.has(path));
+
   const pickLeaf = (row: PanelRow) => {
     if (row.disabled) return;
     onConfirm(row.record, new Set([row.parentPath ? `${row.parentPath}.${row.label}` : row.label]));
@@ -289,7 +377,8 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
             const rowPath = row.parentPath ? `${row.parentPath}.${row.label}` : row.label;
             // Root-column fields are picked on click; inside an Object, leaf rows
             // carry a checkbox so several sub fields can be ticked before confirming.
-            const tickable = !row.expandable && row.depth >= 1;
+            // A row greyed out by the depth limit shows no checkbox at all.
+            const tickable = !row.expandable && row.depth >= 1 && !row.disabled;
             return <div
               key={row.key}
               className={`capability-spi-cascade-row ${active ? 'active' : ''} ${row.disabled ? 'disabled' : ''}`}
@@ -311,13 +400,21 @@ function CascadingLibraryPicker({ records, record, scope, placeholder, onConfirm
                 : <span className="capability-spi-cascade-type">{row.type}</span>}
             </div>;
           })}
-          {rows.length === 0 && <div className="capability-spi-cascade-empty">No field</div>}
+          {rows.length === 0 && <div className="capability-spi-cascade-empty">{scope === 'sub' ? 'All sub fields already added' : 'No field'}</div>}
         </div>
       </div>)}
     </div>
     {targetRecord && <div className="capability-spi-cascade-actions">
       <span className="capability-spi-cascade-count">{checked.size} selected</span>
-      <Button size="small" type="primary" onClick={confirmChecked}>Confirm</Button>
+      <div className="capability-spi-cascade-action-buttons">
+        <Button
+          size="small"
+          type="link"
+          disabled={selectableLeafPaths.length === 0 || allSelected}
+          onClick={() => setChecked(new Set(selectableLeafPaths))}
+        >Select all</Button>
+        <Button size="small" type="primary" onClick={confirmChecked}>Confirm</Button>
+      </div>
     </div>}
   </div>;
 
@@ -432,8 +529,42 @@ export default function SpiSchemaTree({ title, fields, catalog, customRoot = fal
     const parentLibraryObject = parentNode?.type === 'Object'
       ? libraryRecords.find((record) => record.name === parentNode.name && record.type === 'Object')
       : undefined;
-    // Sub field paths already present under this row's parent, so the hover picker can block duplicates.
-    const pickSubFields = (record: FieldLibraryRecord, selectedPaths: Set<string>) => {
+    // Record-rooted paths already carried out under this Object, so the picker hides them.
+    // The placeholder row itself is excluded — it is the empty row being filled in.
+    const existingPaths = new Set<string>();
+    if (parentLibraryObject && parentNode) {
+      collectExistingPaths(parentNode.children, parentLibraryObject.name, node.id, existingPaths);
+    }
+    /**
+     * `mode` decides what the picked sub fields become:
+     * - 'record'   → a complete field built from the library record (root-level pick);
+     * - 'children' → only the ticked sub fields, appended to the Object this row sits
+     *                under. Picking inside an existing Object must not wrap the result
+     *                in a second copy of that Object.
+     */
+    const pickSubFields = (record: FieldLibraryRecord, selectedPaths: Set<string>, mode: 'record' | 'children') => {
+      if (mode === 'children') {
+        const incoming = record.subFields
+          .filter((sub) => !sub.isArrayItem)
+          .map((sub) => pruneSubField(sub, record.name, selectedPaths))
+          .filter((sub): sub is FieldLibrarySubField => sub !== null)
+          .map(librarySubToNode);
+        if (incoming.length === 0) {
+          message.warning('No sub field was carried out. Pick at least one.');
+          return;
+        }
+        const withoutPlaceholder = updateNodeTree(fields, node.id, () => null);
+        if (parentId) {
+          onChange(updateNodeTree(withoutPlaceholder, parentId, (parent) => ({
+            ...parent,
+            children: mergeChildren(parent.children, incoming),
+          })));
+        } else {
+          onChange([...withoutPlaceholder, ...incoming]);
+        }
+        setNewFieldId(undefined);
+        return;
+      }
       const picked = libraryRecordToNode(record, selectedPaths);
       // If this sibling already exists (same name + type), merge the newly ticked sub
       // fields into it instead of creating a second, half-empty copy of the same field.
@@ -462,18 +593,22 @@ export default function SpiSchemaTree({ title, fields, catalog, customRoot = fal
               ? <CascadingLibraryPicker
                 record={parentLibraryObject}
                 scope="sub"
+                existingPaths={existingPaths}
                 placeholder={`Select sub field of ${parentLibraryObject.name}`}
-                onConfirm={(_, paths) => pickSubFields(parentLibraryObject, paths || new Set<string>([parentLibraryObject.name]))}
+                onConfirm={(_, paths) => pickSubFields(parentLibraryObject, paths || new Set<string>(parentLibraryObject.subFields.filter((sub) => !sub.isArrayItem).map((sub) => `${parentLibraryObject.name}.${sub.name}`)), 'children')}
               />
               : <CascadingLibraryPicker
                 records={libraryRecords}
                 scope="root"
                 placeholder="Select from Field Library"
-                onConfirm={(record, paths) => (paths ? pickSubFields(record, paths) : onChange(updateNodeTree(fields, node.id, () => libraryRecordToNode(record))))}
+                onConfirm={(record, paths) => (paths ? pickSubFields(record, paths, 'record') : onChange(updateNodeTree(fields, node.id, () => libraryRecordToNode(record))))}
               />)
             : editing && node.extension && !node.libraryLocked && !isArrayItem ? <Input autoFocus={node.id === newFieldId} value={node.name} placeholder="Field name" aria-label={`${node.name || 'New'} field name`} onChange={(event) => onChange(updateNodeTree(fields, node.id, (current) => ({ ...current, name: event.target.value })))} /> : <span className="capability-spi-fixed-name" title={node.name}>{node.name}</span>}
         </div>
-        <div role="cell">{editing && node.extension ? <Select value={node.type} options={isArrayItem ? FIELD_TYPES.filter((item) => item.value !== 'Array') : FIELD_TYPES} aria-label={`${node.name} field type`} onChange={(type) => changeType(node, type)} /> : node.type || '—'}</div>
+        {/* Fields sourced from the Field Library lock both name and type: the structure
+            is defined by the library record, so changing the type here would silently
+            wipe the sub fields that were just carried out. */}
+        <div role="cell">{editing && node.extension && !node.libraryLocked ? <Select value={node.type} options={isArrayItem ? FIELD_TYPES.filter((item) => item.value !== 'Array') : FIELD_TYPES} aria-label={`${node.name} field type`} onChange={(type) => changeType(node, type)} /> : node.type || '—'}</div>
         {effectTagOptions && <div role="cell">{editing && !isContainer ? <Select value={node.effectTag || undefined} placeholder="Select Effect Tag" options={effectTagOptions.map((tag) => ({ label: tag, value: tag }))} aria-label={`${node.name || 'New'} Effect Tag`} onChange={(effectTag) => onChange(updateNodeTree(fields, node.id, (current) => ({ ...current, effectTag })))} /> : <span className="capability-spi-description">{isContainer ? '—' : node.effectTag || '—'}</span>}</div>}
         <div role="cell">{editing ? <Input value={node.description} placeholder="Optional" aria-label={`${node.name} description`} onChange={(event) => onChange(updateNodeTree(fields, node.id, (current) => ({ ...current, description: event.target.value })))} /> : <span className="capability-spi-description">{node.description || '—'}</span>}</div>
         {editing && <div className="capability-spi-tree-actions" role="cell">

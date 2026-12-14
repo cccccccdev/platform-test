@@ -150,7 +150,7 @@ function parseImportJson(raw: string, existingRoots: Set<string>): { imported: F
     return { imported: [], failures: ['Top-level JSON must be an array of field objects.'] };
   }
   const seen = new Set<string>();
-  const build = (candidate: unknown, path: string, isRoot: boolean): FieldLibrarySubField | null => {
+  const build = (candidate: unknown, path: string, isRoot: boolean, level = 1): FieldLibrarySubField | null => {
     if (!candidate || typeof candidate !== 'object') {
       failures.push(`${path}: each field must be an object`);
       return null;
@@ -168,8 +168,9 @@ function parseImportJson(raw: string, existingRoots: Set<string>): { imported: F
     let subFields: FieldLibrarySubField[] = [];
     const rawSubs = Array.isArray(entry.subFields) ? entry.subFields : [];
     if (type === 'Object') {
+      if (level > MAX_OBJECT_LEVEL) { failures.push(`${path}: ${OBJECT_DEPTH_MESSAGE}`); return null; }
       const children = rawSubs
-        .map((sub, index) => build(sub, `${path || '(root)'}.${index + 1}`, false))
+        .map((sub, index) => build(sub, `${path || '(root)'}.${index + 1}`, false, level + 1))
         .filter((node): node is FieldLibrarySubField => node !== null);
       const real = children.filter((child) => !child.isArrayItem);
       if (real.length === 0) { failures.push(`${path}: every Object must declare at least one sub field`); return null; }
@@ -180,7 +181,8 @@ function parseImportJson(raw: string, existingRoots: Set<string>): { imported: F
         return subEntry && typeof subEntry === 'object' && subEntry.name === ARRAY_ITEM_FIELD;
       });
       if (item) {
-        const built = build(item, `${path}._items`, false);
+        // Array does not consume a level: its _items element continues at the same level.
+        const built = build(item, `${path}._items`, false, level);
         subFields = built ? [built] : [{ name: ARRAY_ITEM_FIELD, type: 'String', description: '', isArrayItem: true, subFields: [] }];
       } else {
         subFields = [{ name: ARRAY_ITEM_FIELD, type: 'String', description: '', isArrayItem: true, subFields: [] }];
@@ -295,11 +297,16 @@ interface DraftErrors {
   tree?: string;
 }
 
+/** Maximum Object nesting depth. Level 1 is the field itself; Array does not consume a level. */
+const MAX_OBJECT_LEVEL = 7;
+const OBJECT_DEPTH_MESSAGE = `Object nesting supports at most ${MAX_OBJECT_LEVEL} levels`;
+
 /** Recursive validation: every named node needs a type; every Object (any level) must contain at least one named sub field. */
-function checkTree(node: DraftNode, isCreate: boolean): string | null {
+function checkTree(node: DraftNode, isCreate: boolean, level = 1): string | null {
   // A blank (name-empty) row is dropped on save, so it should not block validation.
   if (!node.name.trim() && !node.isArrayItem) return null;
   if (node.type === 'Object') {
+    if (level > MAX_OBJECT_LEVEL) return OBJECT_DEPTH_MESSAGE;
     const real = node.subFields.filter((child) => !child.isArrayItem);
     if (real.length === 0 || real.every((child) => !child.name.trim())) {
       return 'Every Object type field must contain at least one sub field';
@@ -308,13 +315,15 @@ function checkTree(node: DraftNode, isCreate: boolean): string | null {
       if (child.name.trim() && !NAME_PATTERN.test(child.name.trim())) {
         return NAME_PATTERN_MESSAGE;
       }
-      const childMessage = checkTree(child, isCreate);
+      const childMessage = checkTree(child, isCreate, level + 1);
       if (childMessage) return childMessage;
     }
   } else if (node.type === 'Array') {
     const item = node.subFields.find((child) => child.isArrayItem);
     if (item) {
-      const childMessage = checkTree(item, isCreate);
+      // An Array's _items element continues at the same level: Array is container syntax,
+      // not an extra business nesting step.
+      const childMessage = checkTree(item, isCreate, level);
       if (childMessage) return childMessage;
     }
   } else if (!node.type) {
