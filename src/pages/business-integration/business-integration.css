@@ -1,0 +1,36 @@
+.bi-shell { width: 100vw; height: 100vh; background: #f0f2f5; }
+.bi-sidebar { position: fixed !important; inset: 0 auto 0 0; z-index: 30; overflow-y: auto; background: #001529 !important; }
+.bi-brand { width: 100%; height: 72px; padding: 0 18px; display: flex; align-items: center; border: 0; color: #fff; background: transparent; cursor: pointer; }
+.bi-brand .platform-brand { font-size: 18px; }
+.bi-brand .platform-brand-mark { font-size: 32px; }
+.bi-section-title { height: 58px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; color: #f5f7fa; font-size: 15px; }
+.bi-section-title .anticon { font-size: 12px; }
+.bi-menu { border-inline-end: 0 !important; background: #001529 !important; }
+.bi-menu .ant-menu-item { width: 100% !important; height: 46px !important; margin: 0 !important; padding-left: 31px !important; border-radius: 0 !important; line-height: 46px !important; color: #9fa9b4 !important; font-size: 14px; }
+.bi-menu .ant-menu-item:hover { color: #fff !important; }
+.bi-menu .ant-menu-item-selected { color: #fff !important; background: #6f00c7 !important; }
+.bi-main { min-width: 0; height: 100vh; margin-left: 250px; }
+.bi-header { height: 56px; padding: 0 20px; display: flex; align-items: center; justify-content: flex-end; border-bottom: 1px solid #ececec; background: #fff; }
+.bi-header-actions { display: flex; align-items: center; gap: 8px; }
+.bi-content { height: calc(100vh - 56px); overflow: auto; background: #f0f2f5; }
+
+/* Config modal follows the Channel Info Capability > Features visual language. */
+.bi-modal .ant-modal-content { padding: 0; overflow: hidden; border-radius: 2px; }
+.bi-modal .ant-modal-header { min-height: 54px; margin: 0; padding: 16px 24px; border-bottom: 1px solid #eceef2; }
+.bi-modal .ant-modal-body { padding: 24px 24px 8px; }
+.bi-modal .ant-modal-footer { margin: 0; padding: 10px 16px; border-top: 1px solid #eceef2; }
+.bi-modal .ant-input,
+.bi-modal .ant-select-selector,
+.bi-modal .ant-btn { border-radius: 0 !important; }
+.bi-modal .ant-btn-primary:not(:disabled) { background: var(--legacy-purple); box-shadow: none; }
+.bi-modal .ant-select { width: 100%; }
+.bi-change-summary { margin-bottom: 24px; color: #cf1322; font-size: 18px; line-height: 1.5; }
+.bi-history-context { display: grid; gap: 12px; margin-bottom: 24px; }
+.bi-history-context div { display: grid; grid-template-columns: 160px 1fr; gap: 12px; }
+.bi-warning { margin-top: 4px; }
+.bi-warning ul { margin: 6px 0 0; padding-left: 18px; }
+.bi-warning li { margin-bottom: 4px; }
+
+/* Route-status style switch, purple when on (matches Runtime Control Route Status). */
+.bi-queue-switch.ant-switch.ant-switch-checked { background: var(--legacy-purple); }
+.bi-queue-switch.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) { background: #8420dd; }

@@ -7,6 +7,8 @@ const NoSidebarLayout = lazy(() => import('../components/NoSidebarLayout'));
 const IntegrationDetailLayout = lazy(() => import('../components/IntegrationDetailLayout'));
 const AnnouncementLayout = lazy(() => import('../components/AnnouncementLayout'));
 const HomePage = lazy(() => import('../pages/home/HomePage'));
+const BusinessIntegrationLayout = lazy(() => import('../pages/business-integration/BusinessIntegrationLayout'));
+const AfterRoutedConfigurationPage = lazy(() => import('../pages/business-integration/AfterRoutedConfigurationPage'));
 const OperationConfigLayout = lazy(() => import('../pages/operation-config/OperationConfigLayout'));
 const OperationConfigPlaceholderPage = lazy(() => import('../pages/operation-config/OperationConfigPlaceholderPage'));
 const ScheduleTransPage = lazy(() => import('../pages/operation-config/ScheduleTransPage'));
@@ -304,6 +306,15 @@ const router = createHashRouter(
       { path: 'monitoring-scenarios', element: <MonitoringScenarioListPage /> },
       { path: 'monitoring-scenarios/:scenarioCode', element: <MonitoringScenarioConfigPage /> },
       { path: 'success-rate-monitoring', element: <Navigate to="/operation-config/monitoring-scenarios" replace /> },
+    ],
+  },
+  // Business Integration module (own sidebar, sibling of Operation Config / Announcement)
+  {
+    path: 'business-integration',
+    element: <BusinessIntegrationLayout />,
+    children: [
+      { index: true, element: <Navigate to="sequential-queue" replace /> },
+      { path: 'sequential-queue', element: <AfterRoutedConfigurationPage /> },
     ],
   },
   // Announcement module (own sidebar, sibling of Basic Info)

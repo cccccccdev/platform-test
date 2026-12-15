@@ -7,12 +7,12 @@
 .legacy-home { min-height: 100dvh; background: var(--legacy-bg); color: #262626; }
 .legacy-home-header { height: 38px; padding: 0 13px; background: var(--legacy-navy); color: #fff; display: flex; align-items: center; justify-content: space-between; font-size: 18px; }
 .platform-user { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
-.legacy-home-modules { display: grid; grid-template-columns: repeat(4, 1fr); padding: 112px 6vw 0; }
+.legacy-home-modules { display: grid; grid-template-columns: repeat(5, 1fr); padding: 112px 6vw 0; }
 .legacy-module { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 26px; cursor: pointer; color: #262626; font-size: 16px; }
 .legacy-module-icon { width: 84px; height: 84px; border-radius: 17px; color: #fff; display: grid; place-items: center; font-size: 47px; transition: transform .2s ease, box-shadow .2s ease; }
 .legacy-module:hover .legacy-module-icon { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(25, 30, 65, .18); }
 .legacy-module:focus-visible { outline: 2px solid #722ed1; outline-offset: 8px; }
-.legacy-module-icon.violet { background: #7770dc; }.legacy-module-icon.indigo { background: #3f46d6; }.legacy-module-icon.cyan { background: #36afe0; }.legacy-module-icon.amber { background: #d98218; }
+.legacy-module-icon.violet { background: #7770dc; }.legacy-module-icon.indigo { background: #3f46d6; }.legacy-module-icon.cyan { background: #36afe0; }.legacy-module-icon.amber { background: #d98218; }.legacy-module-icon.teal { background: #0f9b8e; }
 
 .legacy-app-shell { width: 100vw; height: 100vh; }
 .legacy-sidebar, .channel-list-sidebar { position: fixed !important; inset: 0 auto 0 0; overflow: auto; background: var(--legacy-navy) !important; z-index: 20; }

@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import {
+  ApiOutlined,
   ProfileOutlined,
   ForkOutlined,
   ControlOutlined,
@@ -14,6 +15,7 @@ export default function HomePage() {
     { title: 'Basic Info', icon: <ProfileOutlined />, tone: 'violet', path: '/basic-info/country' },
     { title: 'Channel Integration', icon: <ForkOutlined />, tone: 'indigo', path: '/channel-integration' },
     { title: 'Operation Config', icon: <ControlOutlined />, tone: 'cyan', path: '/operation-config' },
+    { title: 'Business Integration', icon: <ApiOutlined />, tone: 'teal', path: '/business-integration/sequential-queue' },
     { title: 'Announcement', icon: <NotificationOutlined />, tone: 'amber', path: '/announcement/manage' },
   ];
 
