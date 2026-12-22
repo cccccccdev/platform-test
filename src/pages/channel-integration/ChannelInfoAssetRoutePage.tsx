@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
 import type { ConfigAbility } from './types';
 import { useChannelInstitutionStore } from './channelInstitutionStore';
+import { coboAssetRouteScope, coboPayoutAssetRoutes } from './coboAssetRouteFixture';
 
 const { Text } = Typography;
 
@@ -161,6 +162,8 @@ const initialRecordsByScope = ['ALIYUN', 'BD', 'MFB'].reduce<Record<string, Asse
   });
   return clouds;
 }, {});
+
+initialRecordsByScope[`${coboAssetRouteScope.channel}::${coboAssetRouteScope.cloud}::${coboAssetRouteScope.environment}::${coboAssetRouteScope.ability}`] = structuredClone(coboPayoutAssetRoutes);
 
 const useAssetRouteStore = create<AssetRouteStore>((set) => ({
   recordsByScope: initialRecordsByScope,

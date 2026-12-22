@@ -264,7 +264,7 @@ export interface StateFlowData {
 }
 
 // Cloud and environment types for publish status
-export type CloudType = 'MFB' | 'BD' | 'PK' | 'ALIYUN' | 'ALIYUN_FRANKFURT' | 'ONELOOP';
+export type CloudType = 'MFB' | 'BD' | 'PK' | 'ALIYUN' | 'ALIYUN_FRANKFURT' | 'ONELOOP' | 'ONELOOP_INFRA';
 export type EnvType = 'DAILY' | 'PRE' | 'PROD';
 
 // Deploy record: tracks which version is deployed to a specific cloud+app+environment

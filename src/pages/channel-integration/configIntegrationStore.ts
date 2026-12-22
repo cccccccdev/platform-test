@@ -417,16 +417,17 @@ const coboDeploymentBadges = [
 const createCoboStablecoinGroup = (ability: 'ON_RAMP' | 'OFF_RAMP' | 'PAY_OUT', groupId: number): FlowGroupVersion => {
   const version = '20260904100000';
   const flowName = `STABLECOIN_${ability}_TRANSACTION`;
+  const deploymentBadges = ability === 'PAY_OUT' ? [...coboDeploymentBadges, { cloud: 'ONELOOP_INFRA' as const, env: 'DAILY' as const }] : coboDeploymentBadges;
   return {
     id: `cobo_stablecoin_${ability.toLowerCase()}`,
     groupId,
     version,
     status: 'PRE',
-    badges: coboDeploymentBadges,
+    badges: deploymentBadges,
     remark: `COBO stablecoin ${ability.toLowerCase().replace('_', '-')} transaction flow`,
     operator: 'Abe',
     operationTime: '2026-09-04 10:00:00',
-    deployRecords: coboDeploymentBadges.map(({ cloud, env }) => ({
+    deployRecords: deploymentBadges.map(({ cloud, env }) => ({
       cloud,
       app: 'omnicore',
       env,
@@ -1177,6 +1178,7 @@ export const CLOUD_DEPLOY_SEQUENCES = {
   ALIYUN: ['DAILY', 'PRE', 'PROD'],
   ALIYUN_FRANKFURT: ['DAILY', 'PRE', 'PROD'],
   ONELOOP: ['DAILY', 'PROD'],
+  ONELOOP_INFRA: ['DAILY', 'PROD'],
 } as const satisfies Record<CloudType, readonly EnvType[]>;
 
 export interface DeployPreview {

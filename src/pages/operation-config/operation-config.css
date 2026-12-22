@@ -315,3 +315,54 @@
 .schedule-trans-actions { display: flex; justify-content: space-between; margin-bottom: 16px; }
 .schedule-trans-bulk-title { color: #d81d18; }
 @media (max-width: 850px) { .schedule-trans-filters { grid-template-columns: minmax(0, 1fr); } }
+
+.service-channel-operation-filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
+.service-channel-operation-filter-grid .ant-form-item-label { width: 150px; }
+.service-channel-operation-filter-grid .ant-select { width: 100%; }
+.service-channel-operation-table-card { padding-top: 38px; }
+.service-channel-operation-table .ant-table-thead > tr > th { height: 54px; white-space: nowrap; background: #fafafa; }
+.service-channel-operation-table .ant-table-tbody > tr > td { height: 64px; white-space: nowrap; }
+.service-channel-operation-table .ant-table-cell-fix-right { background: #fff; }
+.service-channel-operation-table .ant-switch.ant-switch-checked { background: #6f00c7; }
+.service-channel-operation-dialog { padding: 12px 0; }
+.service-channel-operation-dialog .ant-input-number { width: 100%; }
+@media (max-width: 950px) {
+  .service-channel-operation-filter-grid { grid-template-columns: 1fr; }
+}
+
+.service-channel-attribute-form .ant-collapse { background: transparent; border: 0; border-radius: 0; }
+.service-channel-attribute-form .ant-collapse-item { margin-bottom: 8px; border: 1px solid #d9d9d9; border-radius: 2px; background: #fff; }
+.service-channel-attribute-form .ant-collapse-header { background: #fafafa; font-size: 16px; font-weight: 600; }
+.service-channel-attribute-form .ant-collapse-content-box { padding: 12px 30px 24px; }
+.service-channel-attribute-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.service-channel-attribute-grid .ant-form-item { margin-bottom: 22px; }
+.service-channel-attribute-grid .ant-form-item-label { flex: 0 0 45%; max-width: 45%; text-align: left; white-space: normal; }
+.service-channel-attribute-grid .ant-form-item-label > label { white-space: normal; height: auto; min-height: 32px; }
+.service-channel-attribute-grid .ant-form-item-control { flex: 1; min-width: 0; }
+.service-channel-attribute-range { display: flex; align-items: center; gap: 4px; }
+.service-channel-attribute-range .ant-input { min-width: 0; }
+.service-channel-threshold-grid .ant-form-item { grid-column: 1; }
+.service-channel-cost-card { padding: 28px 24px 16px; background: #fff; }
+.service-channel-cost-card h2 { font-size: 22px; margin: 0 0 24px; }
+.service-channel-cost-card .ant-table-thead > tr > th { white-space: nowrap; }
+.service-channel-attribute-actions { display: flex; justify-content: flex-end; gap: 8px; background: #fff; padding: 20px; }
+@media (max-width: 1050px) {
+  .service-channel-attribute-grid { grid-template-columns: 1fr; }
+}
+
+.operation-config-scope-controls { margin-right: auto; white-space: nowrap; }
+.operation-config-scope-controls .ant-select { width: 170px; }
+.scope-required, .asset-route-scope-warning { color: #ff4d4f; }
+.asset-route-heading { min-height: 100px; padding-top: 14px; padding-bottom: 14px; }
+.asset-route-heading .ant-breadcrumb { margin-bottom: 12px; }
+.asset-route-heading h1 { font-size: 20px; }
+.asset-route-scope-warning { font-size: 16px; font-weight: 500; }
+.asset-route-empty-card { padding: 24px; background: #fff; }
+.asset-route-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; }
+.asset-route-filter-grid .ant-form-item-label { width: 132px; }
+.asset-route-filter-grid .ant-select { width: 100%; }
+.asset-route-filter-actions { align-self: start; }
+@media (max-width: 1300px) { .asset-route-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 950px) { .asset-route-filter-grid { grid-template-columns: 1fr; } }
+
+.service-channel-institution-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }

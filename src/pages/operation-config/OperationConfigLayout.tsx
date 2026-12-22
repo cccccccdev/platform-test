@@ -1,5 +1,7 @@
 import { DownOutlined } from '@ant-design/icons';
-import { Layout, Menu } from 'antd';
+import { Button, Layout, Menu, Select, Space, message } from 'antd';
+import { useState } from 'react';
+import type { AssetRouteScope } from './serviceChannelAssetRouteDemo';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnnouncementChrome } from '../../components/AnnouncementOverlays';
 import { Brand, UserProfile } from '../../components/PlatformChrome';
@@ -23,7 +25,14 @@ const menuItems = [
 export default function OperationConfigLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const selectedMenuKey = location.pathname.startsWith('/operation-config/monitoring-scenarios')
+  const assetRoutePage = location.pathname === '/operation-config/service-channel-asset-route';
+  const [cloud, setCloud] = useState<string>();
+  const [environment, setEnvironment] = useState<string>();
+  const [applied, setApplied] = useState<AssetRouteScope>();
+  const [messageApi, messageContext] = message.useMessage();
+  const selectedMenuKey = location.pathname.startsWith('/operation-config/business-type-service-channel')
+    ? '/operation-config/business-type-service-channel'
+    : location.pathname.startsWith('/operation-config/monitoring-scenarios')
     ? '/operation-config/monitoring-scenarios'
     : location.pathname.startsWith('/operation-config/availability-monitoring')
       ? '/operation-config/availability-monitoring'
@@ -52,13 +61,21 @@ export default function OperationConfigLayout() {
       </Sider>
       <Layout className="operation-config-main">
         <Header className="operation-config-header">
+          {messageContext}
+          {assetRoutePage && <Space className="operation-config-scope-controls" align="center">
+            <label><span className="scope-required">*</span> Cloud:</label>
+            <Select aria-label="Cloud" placeholder="Select Cloud" value={cloud} onChange={(value) => { setCloud(value); setEnvironment(undefined); }} options={['ALIYUN', 'MFB', 'BD', 'JUPITER', 'ONELOOP_INFRA'].map((value) => ({ value }))} />
+            <label><span className="scope-required">*</span> Env:</label>
+            <Select aria-label="Env" placeholder="Select Env" disabled={!cloud} value={environment} onChange={setEnvironment} options={['DAILY', 'UAT', 'PROD'].map((value) => ({ value }))} />
+            <Button type="primary" onClick={() => { if (!cloud || !environment) { messageApi.warning('Please select Cloud and Env first'); return; } setApplied({ cloud, environment }); }}>Apply</Button>
+          </Space>}
           <div className="operation-config-header-actions">
             <AnnouncementChrome />
             <UserProfile />
           </div>
         </Header>
         <Content className="operation-config-content">
-          <Outlet />
+          <Outlet context={assetRoutePage ? applied : undefined} />
         </Content>
       </Layout>
     </Layout>

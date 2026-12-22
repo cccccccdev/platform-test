@@ -1860,7 +1860,7 @@ export default function ChannelInfoPage() {
         <div className="channel-info-topbar">
           <Space size={18} align="center" wrap>
             <Text strong><span style={{ color: '#ff4d4f' }}>*</span> Cloud:</Text>
-            <Select style={{ width: 220 }} placeholder="Select Cloud" value={cloud} onChange={(value) => { setCloud(value); setEnv(undefined); }} options={[{ value: 'ALIYUN' }, { value: 'BD' }, { value: 'MFB' }]} />
+            <Select style={{ width: 220 }} placeholder="Select Cloud" value={cloud} onChange={(value) => { setCloud(value); setEnv(undefined); }} options={[{ value: 'ALIYUN' }, { value: 'BD' }, { value: 'MFB' }, { value: 'ONELOOP_INFRA' }]} />
             <Text strong><span style={{ color: '#ff4d4f' }}>*</span> Env:</Text>
             <Select style={{ width: 220 }} placeholder="Select Env" value={env} disabled={!cloud} onChange={setEnv} options={[{ value: 'DAILY' }, { value: 'PRE' }, { value: 'PROD' }]} />
             <Button type="primary" onClick={() => {

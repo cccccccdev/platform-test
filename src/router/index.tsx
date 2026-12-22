@@ -9,6 +9,10 @@ const AnnouncementLayout = lazy(() => import('../components/AnnouncementLayout')
 const HomePage = lazy(() => import('../pages/home/HomePage'));
 const OperationConfigLayout = lazy(() => import('../pages/operation-config/OperationConfigLayout'));
 const OperationConfigPlaceholderPage = lazy(() => import('../pages/operation-config/OperationConfigPlaceholderPage'));
+const ServiceChannelOperationPage = lazy(() => import('../pages/operation-config/ServiceChannelOperationPage'));
+const ServiceChannelOperationDetailPage = lazy(() => import('../pages/operation-config/ServiceChannelOperationDetailPage'));
+const ServiceChannelAssetRoutePage = lazy(() => import('../pages/operation-config/ServiceChannelAssetRoutePage'));
+const ServiceChannelInstitutionPage = lazy(() => import('../pages/operation-config/ServiceChannelInstitutionPage'));
 const ScheduleTransPage = lazy(() => import('../pages/operation-config/ScheduleTransPage'));
 const RouteEventPage = lazy(() => import('../pages/operation-config/RouteEventPage'));
 const RouteEventDetailPage = lazy(() => import('../pages/operation-config/RouteEventPage').then((module) => ({ default: module.RouteEventDetailPage })));
@@ -288,11 +292,12 @@ const router = createHashRouter(
     element: <OperationConfigLayout />,
     children: [
       { index: true, element: <Navigate to="business-type-service-channel" replace /> },
-      { path: 'business-type-service-channel', element: <OperationConfigPlaceholderPage title="Business Type - Service Channel" /> },
-      { path: 'service-channel-asset-route', element: <OperationConfigPlaceholderPage title="Service Channel AssetRoute" /> },
-      { path: 'service-channel-institution', element: <OperationConfigPlaceholderPage title="Service Channel Institution" /> },
+      { path: 'business-type-service-channel', element: <ServiceChannelOperationPage /> },
+      { path: 'business-type-service-channel/details', element: <ServiceChannelOperationDetailPage /> },
+      { path: 'service-channel-asset-route', element: <ServiceChannelAssetRoutePage /> },
+      { path: 'service-channel-institution', element: <ServiceChannelInstitutionPage key="general" /> },
       { path: 'pos-channel-acquirer', element: <OperationConfigPlaceholderPage title="POS Channel Acquirer" /> },
-      { path: 'pos-service-channel-institution', element: <OperationConfigPlaceholderPage title="POS Service Channel Institution" /> },
+      { path: 'pos-service-channel-institution', element: <ServiceChannelInstitutionPage key="pos" posOnly /> },
       { path: 'schedule-trans', element: <ScheduleTransPage /> },
       { path: 'probe-test-list', element: <OperationConfigPlaceholderPage title="ProbeTest List" /> },
       { path: 'route-event', element: <RouteEventPage /> },

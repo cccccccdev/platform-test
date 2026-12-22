@@ -38,10 +38,10 @@ function publishedAbilities(configuredAbilities: ConfigAbility[], cloud: string,
   });
 }
 
-const seedRecords = (channelCode: string, partyOptions: string[], abilities: PublishedAbility[]): ServiceChannelRecord[] => {
+const seedRecords = (channelCode: string, cloud: string, env: string, partyOptions: string[], abilities: PublishedAbility[]): ServiceChannelRecord[] => {
   if (channelCode !== 'COBO' || !partyOptions.length || !abilities.length) return [];
   return [{
-    key: 'COBO:ALIYUN:DAILY:COBO',
+    key: `COBO:${cloud}:${env}:COBO`,
     code: 'COBO',
     party: partyOptions[0],
     operator: 'Abe',
@@ -78,7 +78,7 @@ export default function ChannelInfoServiceChannelPage({
   }, [channelCode]);
   const storageKey = `${channelCode}:${cloud}:${env}`;
   const [recordsByScope, setRecordsByScope] = useState<Record<string, ServiceChannelRecord[]>>({});
-  const records = recordsByScope[storageKey] ?? seedRecords(channelCode, partyOptions, abilities);
+  const records = recordsByScope[storageKey] ?? seedRecords(channelCode, cloud, env, partyOptions, abilities);
   const selected = records.find((item) => item.code === selectedCode) ?? null;
   const businessTypes = useMemo(
     () => Array.from(new Set(abilities.map((item) => item.businessType))),
