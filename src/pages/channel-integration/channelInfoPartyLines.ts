@@ -9,20 +9,6 @@ export type SharedLine = {
   enableProxy: boolean;
   proxyServer?: string;
   proxyPort?: number;
-  /** X.509 material carried by the Line. Off means the Line has no certificate block. */
-  enableCertificate?: boolean;
-  /** Our certificate. Optional: the counterparty may only require the private key pair. */
-  ourCertificate?: string;
-  /** Counterparty certificate. Required when the certificate block is on. */
-  peerCertificate?: string;
-  /** Our private key. Required when the certificate block is on. */
-  ourPrivateKey?: string;
-  /** Route this Line through the AWS S3 interface using the X.509 material above. */
-  s3Interface?: boolean;
-  s3Region?: string;
-  trustAnchorArn?: string;
-  profileArn?: string;
-  roleArn?: string;
   operator: string;
   operationTime: string;
 };

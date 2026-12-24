@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Cascader, Drawer, Empty, Form, Input, Radio, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Cascader, Drawer, Empty, Form, Input, Radio, Select, Space, Tabs, Tag, Typography } from 'antd';
 import GroovyScriptEditor, { groovyScriptTemplate } from './GroovyScriptEditor';
 import PathVariableMappingEditor from './PathVariableMappingEditor';
 import { ArrayElementModal, ArrayPathPreview, pathUnderArray, type FixedArrayElement } from './ArrayElementSelect';
@@ -43,35 +43,25 @@ execute(param);`;
 type Mapping = { mode?: 'context' | 'constant' | 'global'; value?: string; elementChoice?: FixedArrayElement; elementIndex?: number };
 /** 对象键变量：与 http 的 Path Vars 同构，便于复用同一张表格。 */
 type KeyMapping = { source?: string[]; operation?: string[]; operationConfig?: unknown };
-/** 上传结果：三行固定，Upload Result 与 Main State 只读。 */
-type UploadResult = 'success' | 'fail' | 'time out';
-type ResponseCodeRow = { result: UploadResult; mainState: 'success' | 'fail'; responseCode?: string };
-/** FAIL 主状态下的可选返回码，与 Channel Info → Response Code 的 FAIL 口径一致。 */
-const failResponseCodeOptions = [
-  { label: '61000002 - Failure due to unknown reasons', value: '61000002' },
-  { label: '65000003 - The requested phone number is invalid', value: '65000003' },
-  { label: '62000001 - Internal processing error', value: '62000001' },
-  { label: '63000036 - Bill found, no outstanding payment', value: '63000036' },
-  { label: '63000009 - Bill not found', value: '63000009' },
-];
-const defaultResponseCodeRows: ResponseCodeRow[] = [
-  { result: 'success', mainState: 'success', responseCode: '61000001' },
-  { result: 'fail', mainState: 'fail' },
-  { result: 'time out', mainState: 'fail' },
-];
 type Config = {
   endpointId?: string;
   file?: { sourceType?: 'url' | 'file'; sourceUrl?: Mapping; fileRef?: Mapping; contentType?: string };
   keyMappings?: Record<string, KeyMapping>;
   objectKeyMode?: 'mapping' | 'script';
   objectKeyScript?: string;
-  responseCodeRows?: ResponseCodeRow[];
   s3?: {
-    /** Auth scheme for the S3 call. SigV4 needs Credential JSON keys; X.509 uses the Line certificate material. */
+    /** Auth scheme for the S3 call. SigV4 needs Access Key JSON keys; X.509 uses certificate / private key JSON keys plus the Roles Anywhere parameters. */
     authScheme?: 'sigv4' | 'x509';
     accessKeyField?: string;
     secretKeyField?: string;
-    sessionTokenField?: string;
+    /** X.509 分支：证书与私钥同样以 Credential Key 表达，不上传文件。 */
+    certificateField?: string;
+    privateKeyField?: string;
+    /** AWS Roles Anywhere 四参，X.509 分支必填。 */
+    region?: string;
+    trustAnchorArn?: string;
+    profileArn?: string;
+    roleArn?: string;
     encryption?: 'bucket-default' | 'AES256';
   };
 };
@@ -145,17 +135,20 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       authScheme: initialValues.s3?.authScheme === 'x509' ? 'x509' : 'sigv4',
       accessKeyField: initialValues.s3?.accessKeyField,
       secretKeyField: initialValues.s3?.secretKeyField,
-      sessionTokenField: initialValues.s3?.sessionTokenField,
+      certificateField: initialValues.s3?.certificateField,
+      privateKeyField: initialValues.s3?.privateKeyField,
+      region: initialValues.s3?.region,
+      trustAnchorArn: initialValues.s3?.trustAnchorArn,
+      profileArn: initialValues.s3?.profileArn,
+      roleArn: initialValues.s3?.roleArn,
       // 不支持 SSE-KMS；历史配置里的 aws:kms 回退到 Bucket default，避免回显一个选不中的值。
       encryption: initialValues.s3?.encryption === 'AES256' ? 'AES256' : 'bucket-default',
     },
     objectKeyMode: initialValues.objectKeyMode ?? 'mapping',
     objectKeyScript: initialValues.objectKeyScript ?? '',
-    responseCodeRows: initialValues.responseCodeRows ?? defaultResponseCodeRows,
     keyMappings: normalizeKeyMappings(initialValues.keyMappings, initialValues.pathMappings, cascaderOptions),
   };
   const values = { ...initial, ...Form.useWatch([], form) };
-  const responseCodeRows: ResponseCodeRow[] = values.responseCodeRows ?? defaultResponseCodeRows;
   const endpoint = endpoints.find(e => e.id === values.endpointId);
   const endpointValid = endpoint?.method === 'PUT' && endpoint.protocol === 'HTTPS';
   const authScheme = values.s3?.authScheme ?? 'sigv4';
@@ -229,12 +222,6 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
     </Space>
   </Card>;
 
-  /** 只有 fail / time out 行可选返回码；success 行固定 61000001，不提供选择。 */
-  const setResponseCode = (result: UploadResult, next?: string) => {
-    const current: ResponseCodeRow[] = form.getFieldValue('responseCodeRows') ?? defaultResponseCodeRows;
-    form.setFieldValue('responseCodeRows', current.map((row) => row.result === result ? { ...row, responseCode: next } : row));
-  };
-
   const save = async () => {
     let data: Config;
     try {
@@ -245,21 +232,27 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       if (field) setActiveTab(
         field[0] === 'file' || field[1] === 'encryption' ? 'file'
           : ['keyMappings', 'objectKeyMode', 'objectKeyScript'].includes(String(field[0])) ? 'key'
-          : field[0] === 'responseCodeRows' ? 'response-code'
           : 'credential',
       );
       return;
     }
     if (!endpoint || !endpointValid) return;
     const savedAuthScheme = data.s3?.authScheme === 'x509' ? 'x509' : 'sigv4';
-    onSave({ component: 'uploadToS3', configVersion: 10, endpointId: endpoint.id, endpointVersion: endpoint.version,
+    onSave({ component: 'uploadToS3', configVersion: 11, endpointId: endpoint.id, endpointVersion: endpoint.version,
       method: endpoint.method, protocol: endpoint.protocol,
-      // X.509 不落 Credential Key：即使表单里残留过 SigV4 的旧值也不带出去。
+      // 切过方案的字段不落库：SigV4 只带 Access Key 两项，X.509 只带证书/私钥与 Roles Anywhere 四参。
       s3: {
         authScheme: savedAuthScheme,
         ...(savedAuthScheme === 'sigv4'
-          ? { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField, sessionTokenField: data.s3?.sessionTokenField }
-          : {}),
+          ? { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField }
+          : {
+            certificateField: data.s3?.certificateField,
+            privateKeyField: data.s3?.privateKeyField,
+            region: data.s3?.region,
+            trustAnchorArn: data.s3?.trustAnchorArn,
+            profileArn: data.s3?.profileArn,
+            roleArn: data.s3?.roleArn,
+          }),
         encryption: data.s3?.encryption,
       },
       file: {
@@ -273,11 +266,6 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       ...(data.objectKeyMode === 'script'
         ? { objectKeyScript: data.objectKeyScript }
         : { keyMappings: Object.fromEntries(pathVariables.map(v => [v, data.keyMappings?.[v]])) }),
-      responseCodeRows: (data.responseCodeRows ?? defaultResponseCodeRows).map((row) => ({
-        result: row.result,
-        mainState: row.mainState,
-        responseCode: row.responseCode,
-      })),
     });
   };
 
@@ -299,32 +287,56 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
           <Form.Item name={['s3', 'authScheme']} label="Authentication scheme" rules={[{ required: true }]} style={{ maxWidth: 460, marginBottom: 16 }}
             extra={sigV4
               ? 'AWS SigV4 signs each request with the selected Credential JSON keys.'
-              : <>X.509 authenticates with the certificate and private key uploaded on the runtime Line. Go to <Text strong>Channel List → Party → Line → Config</Text> and turn on <Text strong>Certificate</Text> to upload our certificate, the counterparty certificate and our private key. No Credential JSON key is used.</>}>
+              : 'X.509 exchanges the selected certificate and private key for temporary AWS credentials through IAM Roles Anywhere, then signs the S3 request with them.'}>
             <Select
               options={[{ label: 'AWS SigV4', value: 'sigv4' }, { label: 'X.509', value: 'x509' }]}
               onChange={(value) => {
+                // 切换方案时清空另一方案的取值，避免残留值被保存进配置。
                 if (value === 'x509') {
-                  // X.509 不读 Credential，清掉 SigV4 的字段，避免残留值被保存进配置。
                   form.setFieldValue(['s3', 'accessKeyField'], undefined);
                   form.setFieldValue(['s3', 'secretKeyField'], undefined);
-                  form.setFieldValue(['s3', 'sessionTokenField'], undefined);
+                } else {
+                  form.setFieldValue(['s3', 'certificateField'], undefined);
+                  form.setFieldValue(['s3', 'privateKeyField'], undefined);
+                  form.setFieldValue(['s3', 'region'], undefined);
+                  form.setFieldValue(['s3', 'trustAnchorArn'], undefined);
+                  form.setFieldValue(['s3', 'profileArn'], undefined);
+                  form.setFieldValue(['s3', 'roleArn'], undefined);
                 }
               }}
             />
           </Form.Item>
-          {sigV4 && <>
+          {!credentialOptions.length && <Alert type="warning" showIcon title="No credential fields available" description="Create the required field names in Resources → Credentials, then select them here." style={{ marginBottom: 12 }} />}
+          {sigV4 ? <>
             <Text style={{ display: 'block', marginBottom: 12 }}>Select Credential JSON keys. Actual values are loaded from the runtime Party / Account credentials.</Text>
-            {!credentialOptions.length && <Alert type="warning" showIcon title="No credential fields available" description="Create the required field names in Resources → Credentials, then select them here." style={{ marginBottom: 12 }} />}
             {([
-              { field: 'accessKeyField', parameter: 'accessKeyId', required: true },
-              { field: 'secretKeyField', parameter: 'secretAccessKey', required: true },
-              { field: 'sessionTokenField', parameter: 'sessionToken', required: false },
-            ] as const).map(({ field, parameter, required }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra={required ? 'Select a key, not the credential value.' : 'Required for temporary credentials; otherwise leave empty.'} rules={[
-              { required, message: `Select the Credential JSON key for ${parameter}` },
+              { field: 'accessKeyField', parameter: 'accessKeyId' },
+              { field: 'secretKeyField', parameter: 'secretAccessKey' },
+            ] as const).map(({ field, parameter }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra="Select a key, not the credential value." rules={[
+              { required: true, message: `Select the Credential JSON key for ${parameter}` },
               { validator: async (_, value: string) => {
                 if (value && !credentialOptions.some(option => option.value === value)) throw new Error('This key is not defined in the channel Credential schema');
               } },
             ]}><Select allowClear showSearch optionFilterProp="label" options={credentialOptions} placeholder="Select Credential JSON key" /></Form.Item>)}
+          </> : <>
+            <Text style={{ display: 'block', marginBottom: 12 }}>Select the certificate and private key Credential JSON keys, then fill in the four Roles Anywhere parameters. Actual key values are loaded from the runtime Party / Account credentials.</Text>
+            {([
+              { field: 'certificateField', parameter: 'Certificate', message: 'Select the Credential JSON key for the certificate' },
+              { field: 'privateKeyField', parameter: 'Private Key', message: 'Select the Credential JSON key for the private key' },
+            ] as const).map(({ field, parameter, message }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra="Select a key, not the credential value." rules={[
+              { required: true, message },
+              { validator: async (_, value: string) => {
+                if (value && !credentialOptions.some(option => option.value === value)) throw new Error('This key is not defined in the channel Credential schema');
+              } },
+            ]}><Select allowClear showSearch optionFilterProp="label" options={credentialOptions} placeholder="Select Credential JSON key" /></Form.Item>)}
+            {([
+              { field: 'region', parameter: 'Region', message: 'Enter the AWS region', placeholder: 'e.g. ap-southeast-1' },
+              { field: 'trustAnchorArn', parameter: 'Trust Anchor ARN', message: 'Enter the Trust Anchor ARN', placeholder: 'arn:aws:rolesanywhere:region:account:trust-anchor/id' },
+              { field: 'profileArn', parameter: 'Profile ARN', message: 'Enter the Profile ARN', placeholder: 'arn:aws:rolesanywhere:region:account:profile/id' },
+              { field: 'roleArn', parameter: 'Role ARN', message: 'Enter the Role ARN', placeholder: 'arn:aws:iam::account:role/name' },
+            ] as const).map(({ field, parameter, message, placeholder }) => <Form.Item key={field} name={['s3', field]} label={parameter} rules={[
+              { required: true, whitespace: true, message },
+            ]}><Input placeholder={placeholder} /></Form.Item>)}
           </>}
         </Card>
         </> },
@@ -404,35 +416,6 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
             />}
           </>}
           <Text type="secondary">The first slash of the Endpoint path is the HTTP path separator and is excluded from the object key.</Text>
-      </Card>
-        </> },
-        { key: 'response-code', label: 'Response Code', forceRender: true, children: <>
-      <Card size="small" title="Upload Result Mapping">
-          <Alert type="info" showIcon title="Fixed upload results" description="Upload Result and Main State are fixed by the component. Only the Fail and Time out rows let you choose the response code returned to the caller." style={{ marginBottom: 16 }} />
-          <Table<ResponseCodeRow>
-            rowKey="result"
-            dataSource={responseCodeRows}
-            pagination={false}
-            columns={[
-              { title: 'Upload Result', dataIndex: 'result', width: 200, render: (value: UploadResult) => <Text>{value}</Text> },
-              { title: 'Main State', dataIndex: 'mainState', width: 200, render: (value: string) => <Text>{value}</Text> },
-              { title: 'Response Code', dataIndex: 'responseCode', render: (value: string | undefined, row) => row.result === 'success'
-                ? <Text>{value}</Text>
-                : <Select
-                  aria-label={`Response code for ${row.result}`}
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  style={{ width: '100%' }}
-                  disabled={readOnly}
-                  value={value}
-                  options={failResponseCodeOptions}
-                  placeholder="Select a response code"
-                  onChange={(next) => setResponseCode(row.result, next)}
-                /> },
-            ]}
-          />
-          <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>Response codes follow the channel response code catalog for the Fail main state.</Text>
       </Card>
         </> },
       ]} />
