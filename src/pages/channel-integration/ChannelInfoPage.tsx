@@ -12,6 +12,7 @@ import {
   Layout,
   Menu,
   Modal,
+  Radio,
   Select,
   Space,
   Switch,
@@ -137,6 +138,7 @@ interface RequeryStrategy {
   ability: string;
   action: string;
   strategyName: string;
+  orderRole?: OrderRole;
   frequency: number;
   durationMin: number;
   durationMax: number;
@@ -484,6 +486,8 @@ export default function ChannelInfoPage() {
   const selectedEventType = Form.useWatch('eventType', eventForm);
   const selectedRequeryMainState = Form.useWatch('mainState', requeryForm);
   const selectedRequeryType = Form.useWatch('type', requeryForm);
+  const requerySubOrderMode = Boolean(selectedRequeryBt && selectedRequeryAbility
+    && isSubOrderModeEnabled(selectedRequeryBt, selectedRequeryAbility));
   const selectedSubOrderMode = pageKey === 'external-internal'
     && Boolean(selectedBt && selectedAbility && isSubOrderModeEnabled(selectedBt, selectedAbility));
   const selectedMainOrderMapping = selectedSubOrderMode && selectedOrderRole === 'MAIN_ORDER';
@@ -627,7 +631,7 @@ export default function ChannelInfoPage() {
 
   const openRequeryCreate = () => {
     requeryForm.resetFields();
-    requeryForm.setFieldsValue({ type: 'ALL' });
+    requeryForm.setFieldsValue({ type: 'ALL', orderRole: 'MAIN_ORDER' });
     setEditingRequery(null);
     setRequeryOpen(true);
   };
@@ -637,7 +641,7 @@ export default function ChannelInfoPage() {
     setSelectedRequeryAbility(record.ability);
     setSelectedRequeryAction(record.action);
     setEditingRequery(record);
-    requeryForm.setFieldsValue(record);
+    requeryForm.setFieldsValue({ ...record, orderRole: record.orderRole });
     setRequeryOpen(true);
   };
 
@@ -774,12 +778,14 @@ export default function ChannelInfoPage() {
     const mainState = isLegacyNoStateMachineCapability(selectedRequeryBt, selectedRequeryAbility) ? values.mainState : mainStateForSubState(values.subState);
     if (!mainState) return;
     const responseCodes = values.type === 'ALL' ? [] : values.responseCodes;
+    const orderRole = requerySubOrderMode ? values.orderRole as OrderRole : undefined;
     const payload: RequeryStrategy = {
       id: editingRequery?.id ?? `rq-${Date.now()}`,
       bt: selectedRequeryBt,
       ability: selectedRequeryAbility,
       action: selectedRequeryAction,
       strategyName: values.strategyName,
+      orderRole,
       frequency: values.frequency,
       durationMin: values.durationMin,
       durationMax: values.durationMax,
@@ -796,6 +802,41 @@ export default function ChannelInfoPage() {
     setRequeryStrategies((prev) => editingRequery ? prev.map((item) => item.id === editingRequery.id ? payload : item) : [payload, ...prev]);
     message.success('Requery strategy saved');
     resetRequeryForm();
+  };
+
+  const validateRequeryDurationRules = () => {
+    const { durationMin, durationMax } = requeryForm.getFieldsValue(['durationMin', 'durationMax']);
+    if (durationMin == null || durationMax == null) return Promise.resolve();
+    if (durationMin > durationMax) {
+      return Promise.reject(new Error('Min duration must be less than or equal to max duration'));
+    }
+    const orderRole = requeryForm.getFieldValue('orderRole') as OrderRole | undefined;
+    // Overlap uses half-open intervals [min, max): touching ranges like 0-1 and 1-2 do NOT overlap.
+    const conflicting = requeryStrategies.find((item) =>
+      item.id !== editingRequery?.id
+      && item.bt === selectedRequeryBt
+      && item.ability === selectedRequeryAbility
+      && item.orderRole === orderRole
+      && durationMin < item.durationMax
+      && item.durationMin < durationMax);
+    if (conflicting) {
+      const roleSuffix = conflicting.orderRole ? ` (${conflicting.orderRole})` : '';
+      return Promise.reject(new Error(`Duration overlaps with strategy "${conflicting.strategyName}"${roleSuffix} (${conflicting.durationMin}-${conflicting.durationMax}s) under the same BT + Ability and order role`));
+    }
+    return Promise.resolve();
+  };
+
+  const validateRequeryDurationMin = (_: unknown, value: number | undefined) => {
+    if (value === undefined || value === null) return Promise.resolve();
+    if (value < 2) {
+      return Promise.reject(new Error('Min duration must be at least 2s'));
+    }
+    return validateRequeryDurationRules();
+  };
+
+  const validateRequeryDurationMax = (_: unknown, value: number | undefined) => {
+    if (value === undefined || value === null) return Promise.resolve();
+    return validateRequeryDurationRules();
   };
 
   const selectRequeryBt = (bt: string) => {
@@ -1125,7 +1166,17 @@ export default function ChannelInfoPage() {
   ];
 
   const requeryColumns: ColumnsType<RequeryStrategy> = [
-    { title: 'ReQuery Strategy', dataIndex: 'strategyName', width: 190 },
+    {
+      title: 'Strategy Name',
+      dataIndex: 'strategyName',
+      width: 190,
+      render: (value, record) => (
+        <Space size={6} wrap>
+          <span>{value}</span>
+          {orderRoleTag(record.orderRole)}
+        </Space>
+      ),
+    },
     { title: 'Frequency', dataIndex: 'frequency', width: 110, render: (value) => `${value}s` },
     { title: 'Duration', key: 'duration', width: 130, render: (_, record) => `${record.durationMin}-${record.durationMax}s` },
     { title: 'Gateway Sub State', dataIndex: 'subState', width: 240 },
@@ -2067,6 +2118,18 @@ export default function ChannelInfoPage() {
               </Button>
             </Space>
           </Form.Item>
+          {requerySubOrderMode && (
+            <Form.Item name="orderRole" label="Order Role" rules={[{ required: true, message: 'Select order role' }]}>
+              <Radio.Group
+                optionType="button"
+                buttonStyle="solid"
+                options={[
+                  { label: 'MAIN_ORDER', value: 'MAIN_ORDER' },
+                  { label: 'SUB_ORDER', value: 'SUB_ORDER' },
+                ]}
+              />
+            </Form.Item>
+          )}
           <Form.Item name="strategyName" label="Strategy Name" rules={[{ required: true }]}>
             <Input placeholder="Please enter strategy name" />
           </Form.Item>
@@ -2075,11 +2138,11 @@ export default function ChannelInfoPage() {
           </Form.Item>
           <Form.Item label="Duration" required>
             <Space.Compact style={{ width: '100%' }}>
-              <Form.Item name="durationMin" noStyle rules={[{ required: true, message: 'Enter min duration' }]}>
-                <InputNumber min={0} style={{ width: '45%' }} placeholder="Min" />
+              <Form.Item name="durationMin" noStyle dependencies={['durationMax', 'orderRole']} rules={[{ required: true, message: 'Enter min duration' }, { validator: validateRequeryDurationMin }]}>
+                <InputNumber style={{ width: '45%' }} placeholder="Min" />
               </Form.Item>
               <Input style={{ width: '10%', pointerEvents: 'none', textAlign: 'center' }} value="~" disabled />
-              <Form.Item name="durationMax" noStyle rules={[{ required: true, message: 'Enter max duration' }]}>
+              <Form.Item name="durationMax" noStyle dependencies={['durationMin', 'orderRole']} rules={[{ required: true, message: 'Enter max duration' }, { validator: validateRequeryDurationMax }]}>
                 <InputNumber min={1} style={{ width: '45%' }} addonAfter="s" placeholder="Max" />
               </Form.Item>
             </Space.Compact>
