@@ -50,9 +50,18 @@ type Config = {
   objectKeyMode?: 'mapping' | 'script';
   objectKeyScript?: string;
   s3?: {
+    /** Auth scheme for the S3 call. SigV4 needs Access Key JSON keys; X.509 uses certificate / private key JSON keys plus the Roles Anywhere parameters. */
+    authScheme?: 'sigv4' | 'x509';
     accessKeyField?: string;
     secretKeyField?: string;
-    sessionTokenField?: string;
+    /** X.509 分支：证书与私钥同样以 Credential Key 表达，不上传文件。 */
+    certificateField?: string;
+    privateKeyField?: string;
+    /** AWS Roles Anywhere 四参，X.509 分支必填。 */
+    region?: string;
+    trustAnchorArn?: string;
+    profileArn?: string;
+    roleArn?: string;
     encryption?: 'bucket-default' | 'AES256';
   };
 };
@@ -122,9 +131,16 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       sourceUrl: migrateMapping(initialValues.fixedFields?.sourceUrl),
     }), sourceUrl: { ...initialSourceUrl, mode: initialSourceUrl.mode === 'constant' ? undefined : initialSourceUrl.mode }, contentType },
     s3: {
+      // 历史配置只有 SigV4，缺省即 SigV4；X.509 必须显式选择，避免回显成没配过的方案。
+      authScheme: initialValues.s3?.authScheme === 'x509' ? 'x509' : 'sigv4',
       accessKeyField: initialValues.s3?.accessKeyField,
       secretKeyField: initialValues.s3?.secretKeyField,
-      sessionTokenField: initialValues.s3?.sessionTokenField,
+      certificateField: initialValues.s3?.certificateField,
+      privateKeyField: initialValues.s3?.privateKeyField,
+      region: initialValues.s3?.region,
+      trustAnchorArn: initialValues.s3?.trustAnchorArn,
+      profileArn: initialValues.s3?.profileArn,
+      roleArn: initialValues.s3?.roleArn,
       // 不支持 SSE-KMS；历史配置里的 aws:kms 回退到 Bucket default，避免回显一个选不中的值。
       encryption: initialValues.s3?.encryption === 'AES256' ? 'AES256' : 'bucket-default',
     },
@@ -135,6 +151,8 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
   const values = { ...initial, ...Form.useWatch([], form) };
   const endpoint = endpoints.find(e => e.id === values.endpointId);
   const endpointValid = endpoint?.method === 'PUT' && endpoint.protocol === 'HTTPS';
+  const authScheme = values.s3?.authScheme ?? 'sigv4';
+  const sigV4 = authScheme === 'sigv4';
   const keyTemplate = endpoint?.path.replace(/^\//, '');
   const pathVariables = [...new Set(Array.from(keyTemplate?.matchAll(/\{([^}]+)\}/g) ?? [], m => m[1]))];
   const hasLegacyMapping = Object.values(initialValues.pathMappings ?? {}).some((m: any) => m.operation);
@@ -211,12 +229,33 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
     } catch (error) {
       const fields = (error as { errorFields?: { name: (string | number)[] }[] }).errorFields;
       const field = fields?.[0]?.name;
-      if (field) setActiveTab(field[0] === 'file' || field[1] === 'encryption' ? 'file' : ['keyMappings', 'objectKeyMode', 'objectKeyScript'].includes(String(field[0])) ? 'key' : 'credential');
+      if (field) setActiveTab(
+        field[0] === 'file' || field[1] === 'encryption' ? 'file'
+          : ['keyMappings', 'objectKeyMode', 'objectKeyScript'].includes(String(field[0])) ? 'key'
+          : 'credential',
+      );
       return;
     }
     if (!endpoint || !endpointValid) return;
-    onSave({ component: 'uploadToS3', configVersion: 8, endpointId: endpoint.id, endpointVersion: endpoint.version,
-      method: endpoint.method, protocol: endpoint.protocol, s3: { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField, sessionTokenField: data.s3?.sessionTokenField, encryption: data.s3?.encryption },       file: {
+    const savedAuthScheme = data.s3?.authScheme === 'x509' ? 'x509' : 'sigv4';
+    onSave({ component: 'uploadToS3', configVersion: 11, endpointId: endpoint.id, endpointVersion: endpoint.version,
+      method: endpoint.method, protocol: endpoint.protocol,
+      // 切过方案的字段不落库：SigV4 只带 Access Key 两项，X.509 只带证书/私钥与 Roles Anywhere 四参。
+      s3: {
+        authScheme: savedAuthScheme,
+        ...(savedAuthScheme === 'sigv4'
+          ? { accessKeyField: data.s3?.accessKeyField, secretKeyField: data.s3?.secretKeyField }
+          : {
+            certificateField: data.s3?.certificateField,
+            privateKeyField: data.s3?.privateKeyField,
+            region: data.s3?.region,
+            trustAnchorArn: data.s3?.trustAnchorArn,
+            profileArn: data.s3?.profileArn,
+            roleArn: data.s3?.roleArn,
+          }),
+        encryption: data.s3?.encryption,
+      },
+      file: {
         sourceType: data.file?.sourceType ?? 'url',
         ...(data.file?.sourceType === 'file'
           ? { fileRef: { mode: 'context' as const, value: data.file.fileRef?.value, elementChoice: data.file.fileRef?.elementChoice, elementIndex: data.file.fileRef?.elementIndex } }
@@ -244,20 +283,61 @@ export default function S3UploadDrawer({ open, channelCode, initialValues = {}, 
       </Card>
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
         { key: 'credential', label: 'Credential Mapping', forceRender: true, children: <>
-        <Card size="small" title="AWS Credential Mapping">
-          <Tag color="blue" style={{ marginBottom: 12 }}>AWS SigV4 · Platform managed</Tag>
-          <Text style={{ display: 'block', marginBottom: 12 }}>Select Credential JSON keys. Actual values are loaded from the runtime Party / Account credentials.</Text>
+        <Card size="small" title="Credential Mapping">
+          <Form.Item name={['s3', 'authScheme']} label="Authentication scheme" rules={[{ required: true }]} style={{ maxWidth: 460, marginBottom: 16 }}
+            extra={sigV4
+              ? 'AWS SigV4 signs each request with the selected Credential JSON keys.'
+              : 'X.509 exchanges the selected certificate and private key for temporary AWS credentials through IAM Roles Anywhere, then signs the S3 request with them.'}>
+            <Select
+              options={[{ label: 'AWS SigV4', value: 'sigv4' }, { label: 'X.509', value: 'x509' }]}
+              onChange={(value) => {
+                // 切换方案时清空另一方案的取值，避免残留值被保存进配置。
+                if (value === 'x509') {
+                  form.setFieldValue(['s3', 'accessKeyField'], undefined);
+                  form.setFieldValue(['s3', 'secretKeyField'], undefined);
+                } else {
+                  form.setFieldValue(['s3', 'certificateField'], undefined);
+                  form.setFieldValue(['s3', 'privateKeyField'], undefined);
+                  form.setFieldValue(['s3', 'region'], undefined);
+                  form.setFieldValue(['s3', 'trustAnchorArn'], undefined);
+                  form.setFieldValue(['s3', 'profileArn'], undefined);
+                  form.setFieldValue(['s3', 'roleArn'], undefined);
+                }
+              }}
+            />
+          </Form.Item>
           {!credentialOptions.length && <Alert type="warning" showIcon title="No credential fields available" description="Create the required field names in Resources → Credentials, then select them here." style={{ marginBottom: 12 }} />}
-          {([
-            { field: 'accessKeyField', parameter: 'accessKeyId', required: true },
-            { field: 'secretKeyField', parameter: 'secretAccessKey', required: true },
-            { field: 'sessionTokenField', parameter: 'sessionToken', required: false },
-          ] as const).map(({ field, parameter, required }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra={required ? 'Select a key, not the credential value.' : 'Required for temporary credentials; otherwise leave empty.'} rules={[
-            { required, message: `Select the Credential JSON key for ${parameter}` },
-            { validator: async (_, value: string) => {
-              if (value && !credentialOptions.some(option => option.value === value)) throw new Error('This key is not defined in the channel Credential schema');
-            } },
-          ]}><Select allowClear showSearch optionFilterProp="label" options={credentialOptions} placeholder="Select Credential JSON key" /></Form.Item>)}
+          {sigV4 ? <>
+            <Text style={{ display: 'block', marginBottom: 12 }}>Select Credential JSON keys. Actual values are loaded from the runtime Party / Account credentials.</Text>
+            {([
+              { field: 'accessKeyField', parameter: 'accessKeyId' },
+              { field: 'secretKeyField', parameter: 'secretAccessKey' },
+            ] as const).map(({ field, parameter }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra="Select a key, not the credential value." rules={[
+              { required: true, message: `Select the Credential JSON key for ${parameter}` },
+              { validator: async (_, value: string) => {
+                if (value && !credentialOptions.some(option => option.value === value)) throw new Error('This key is not defined in the channel Credential schema');
+              } },
+            ]}><Select allowClear showSearch optionFilterProp="label" options={credentialOptions} placeholder="Select Credential JSON key" /></Form.Item>)}
+          </> : <>
+            <Text style={{ display: 'block', marginBottom: 12 }}>Select the certificate and private key Credential JSON keys, then fill in the four Roles Anywhere parameters. Actual key values are loaded from the runtime Party / Account credentials.</Text>
+            {([
+              { field: 'certificateField', parameter: 'Certificate', message: 'Select the Credential JSON key for the certificate' },
+              { field: 'privateKeyField', parameter: 'Private Key', message: 'Select the Credential JSON key for the private key' },
+            ] as const).map(({ field, parameter, message }) => <Form.Item key={field} name={['s3', field]} label={parameter} extra="Select a key, not the credential value." rules={[
+              { required: true, message },
+              { validator: async (_, value: string) => {
+                if (value && !credentialOptions.some(option => option.value === value)) throw new Error('This key is not defined in the channel Credential schema');
+              } },
+            ]}><Select allowClear showSearch optionFilterProp="label" options={credentialOptions} placeholder="Select Credential JSON key" /></Form.Item>)}
+            {([
+              { field: 'region', parameter: 'Region', message: 'Enter the AWS region', placeholder: 'e.g. ap-southeast-1' },
+              { field: 'trustAnchorArn', parameter: 'Trust Anchor ARN', message: 'Enter the Trust Anchor ARN', placeholder: 'arn:aws:rolesanywhere:region:account:trust-anchor/id' },
+              { field: 'profileArn', parameter: 'Profile ARN', message: 'Enter the Profile ARN', placeholder: 'arn:aws:rolesanywhere:region:account:profile/id' },
+              { field: 'roleArn', parameter: 'Role ARN', message: 'Enter the Role ARN', placeholder: 'arn:aws:iam::account:role/name' },
+            ] as const).map(({ field, parameter, message, placeholder }) => <Form.Item key={field} name={['s3', field]} label={parameter} rules={[
+              { required: true, whitespace: true, message },
+            ]}><Input placeholder={placeholder} /></Form.Item>)}
+          </>}
         </Card>
         </> },
         { key: 'file', label: 'File Configuration', forceRender: true, children: <>
