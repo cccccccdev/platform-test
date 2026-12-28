@@ -1,0 +1,1 @@
+var e={MFB:[`DAILY`,`PRE`,`PROD`],BD:[`DAILY`,`PRE`,`PROD`],PK:[`DAILY`,`PRE`,`PROD`],ALIYUN:[`DAILY`,`PRE`,`PROD`],ALIYUN_FRANKFURT:[`DAILY`,`PRE`,`PROD`],ONELOOP:[`DAILY`,`PROD`],ONELOOP_INFRA:[`DAILY`,`PROD`]},t=Object.keys(e).map(e=>({value:e,label:e}));export{t as n,e as t};

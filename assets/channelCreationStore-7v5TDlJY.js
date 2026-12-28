@@ -1,0 +1,1 @@
+var e=`platform-test-created-channel-records`;function t(t,n){let r=JSON.parse(sessionStorage.getItem(e)||`{}`);sessionStorage.setItem(e,JSON.stringify({...r,[t]:n}))}function n(t){return JSON.parse(sessionStorage.getItem(e)||`{}`)[t]}export{t as n,n as t};

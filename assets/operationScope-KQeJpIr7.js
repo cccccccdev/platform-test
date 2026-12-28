@@ -1,0 +1,1 @@
+function e(e,t){return e.country===t.country&&e.tenant===t.tenant&&e.environment===t.environment}export{e as t};
