@@ -17,7 +17,8 @@ import {
 import { DownOutlined, EyeOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { abilityOptions, capabilityActionOptions, mockBusinessTypes } from '../../mock/data';
-import { CLOUD_DEPLOY_SEQUENCES, useConfigIntegrationStore } from './configIntegrationStore';
+import { useConfigIntegrationStore } from './configIntegrationStore';
+import { CLOUD_DEPLOY_SEQUENCES, groupCloudOptions } from './cloudDeployment';
 import type { CloudType, ConfigAbility, DeployRecord, FlowGroupVersion } from './types';
 import StateMachinePreviewModal, { isNoStateMachine, stateMachineDisplayName } from './StateMachinePreviewModal';
 
@@ -747,10 +748,7 @@ export default function ConfigAbilityListPage() {
                 placeholder="Select Cloud"
                 onChange={setSelectedCloud}
                 style={{ width: '100%' }}
-                options={(Object.keys(CLOUD_DEPLOY_SEQUENCES) as CloudType[]).map((cloud) => ({
-                  label: cloud,
-                  value: cloud,
-                }))}
+                options={groupCloudOptions}
               />
 
               <Text strong>Current Status</Text>

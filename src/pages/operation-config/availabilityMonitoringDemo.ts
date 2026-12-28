@@ -1,3 +1,4 @@
+import type { OperationScope } from './operationScope';
 import { create } from 'zustand';
 
 export type AvailabilityMonitoringStatus = 'ON' | 'OFF';
@@ -31,14 +32,12 @@ export interface AvailabilityMonitoringRule {
   internalConfigurations: InternalTrafficConfiguration[];
 }
 
-export interface AvailabilityMonitoringRecord {
+export interface AvailabilityMonitoringRecord extends OperationScope {
   id: number;
-  tenant: string;
   businessType: string;
   service: string;
   serviceChannel: string;
   priority: number;
-  country: string;
   operator: string;
   createTime: string;
   updateTime: string;
@@ -138,7 +137,7 @@ const nibssRules: AvailabilityMonitoringRule[] = [
   }),
 ];
 
-const seedRecords: AvailabilityMonitoringRecord[] = [
+const seedRecords: Omit<AvailabilityMonitoringRecord, 'environment'>[] = [
   {
     id: 2,
     tenant: 'PALMPAY',
@@ -310,7 +309,7 @@ interface AvailabilityMonitoringStore {
 }
 
 export const useAvailabilityMonitoringStore = create<AvailabilityMonitoringStore>((set, get) => ({
-  records: seedRecords,
+  records: seedRecords.map(record => ({ ...record, environment: 'PROD' })),
   addRecord: (record) => {
     const now = formatNow();
     const created: AvailabilityMonitoringRecord = {

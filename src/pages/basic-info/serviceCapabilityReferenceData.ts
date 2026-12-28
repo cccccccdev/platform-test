@@ -13,6 +13,12 @@ const ability = (
 ): CapabilityAbilityReference => ({ name, actions, operateTime, operator });
 
 export const capabilityAbilitiesByBusinessType: Record<string, CapabilityAbilityReference[]> = {
+  BANK_ACCOUNT_CREDIT: [
+    ability('TRANSFER_INTER', ['TRANSACTION']),
+    ability('TRANSFER_INTRA', ['TRANSACTION']),
+    ability('CUSTOMER_VALIDATION_INTER', ['QUERY']),
+    ability('CUSTOMER_VALIDATION_INTRA', ['QUERY']),
+  ],
   VIBER: [
     ability('BULK_MESSAGE', ['TRANSACTION'], '2026-08-21 02:53:05', '顾丰荣 gufengrong'),
     ability('SINGLE_MESSAGE', ['RE_QUERY', 'TRANSACTION'], '2026-08-21 05:59:38', '顾丰荣 gufengrong'),

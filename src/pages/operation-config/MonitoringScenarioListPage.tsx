@@ -1,12 +1,15 @@
+import RoutingHeading from './RoutingHeading';
+import RoutingQueryContext from './RoutingQueryContext';
+import type { OperationScope } from './operationScope';
 import { useState } from 'react';
-import { Badge, Breadcrumb, Button, Drawer, Input, Modal, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
+import { Badge, Breadcrumb, Button, Drawer, Input, Modal, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
-import { getTenantOptionsByCountry, partyTenantCountryOptions } from '../basic-info/partyTenantReferenceData';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
   CODE_MAX_LENGTH,
   CODE_PATTERN,
   DESCRIPTION_MAX_LENGTH,
+  type ScenarioDefinition,
   createScenario,
   getAppliedScenarioConfig,
   getScenarioEnabled,
@@ -22,16 +25,15 @@ const logRows = [
 ];
 
 export default function MonitoringScenarioListPage() {
+  const scope = useOutletContext<OperationScope>();
   const navigate = useNavigate();
-  const [scenarioRows, setScenarioRows] = useState(getScenarioDefinitions);
+  const [scenarioRows, setScenarioRows] = useState(() => getScenarioDefinitions(scope));
   const [enabledByCode, setEnabledByCode] = useState<Record<string, boolean>>(() => Object.fromEntries(
-    getScenarioDefinitions().map((scenario) => [scenario.scenarioCode, getScenarioEnabled(scenario.scenarioCode)]),
+    getScenarioDefinitions(scope).map((scenario) => [scenario.scenarioCode, getScenarioEnabled(scenario.key)]),
   ));
   const [createOpen, setCreateOpen] = useState(false);
   const [logScenarioCode, setLogScenarioCode] = useState<string | null>(null);
   const [draftCode, setDraftCode] = useState('');
-  const [draftCountry, setDraftCountry] = useState('');
-  const [draftTenant, setDraftTenant] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
 
   const codeAlreadyExists = scenarioRows.some((scenario) => scenario.scenarioCode === draftCode);
@@ -40,19 +42,15 @@ export default function MonitoringScenarioListPage() {
     : draftCode && !CODE_PATTERN.test(draftCode)
       ? 'Use lowercase letters, numbers, and underscores only. Maximum 64 characters.'
       : null;
-  const tenantOptions = getTenantOptionsByCountry(draftCountry);
-  const tenantBelongsToCountry = tenantOptions.some((option) => option.value === draftTenant);
   const createValid = draftCode.length > 0
     && draftCode.length <= CODE_MAX_LENGTH
     && CODE_PATTERN.test(draftCode)
     && !codeAlreadyExists
-    && draftCountry.trim().length > 0
-    && tenantBelongsToCountry
     && draftDescription.trim().length > 0
     && draftDescription.length <= DESCRIPTION_MAX_LENGTH;
 
-  const requestEnabledChange = (scenarioCode: string, nextEnabled: boolean) => {
-    if (nextEnabled && !isScenarioConfigComplete(getAppliedScenarioConfig(scenarioCode))) {
+  const requestEnabledChange = ({ scenarioCode, key }: ScenarioDefinition, nextEnabled: boolean) => {
+    if (nextEnabled && !isScenarioConfigComplete(getAppliedScenarioConfig(key))) {
       message.error('Complete and save the scenario configuration before enabling it.');
       return;
     }
@@ -65,7 +63,7 @@ export default function MonitoringScenarioListPage() {
       cancelText: 'Cancel',
       onOk: () => {
         setEnabledByCode((current) => ({ ...current, [scenarioCode]: nextEnabled }));
-        saveScenarioEnabled(scenarioCode, nextEnabled);
+        saveScenarioEnabled(key, nextEnabled);
         message.success(`Scenario ${nextEnabled ? 'enabled' : 'disabled'}.`);
       },
     });
@@ -73,21 +71,19 @@ export default function MonitoringScenarioListPage() {
 
   const openCreate = () => {
     setDraftCode('');
-    setDraftCountry('');
-    setDraftTenant('');
     setDraftDescription('');
     setCreateOpen(true);
   };
 
   const logScenario = scenarioRows.find((scenario) => scenario.scenarioCode === logScenarioCode);
-  const configSnapshot = logScenarioCode ? getAppliedScenarioConfig(logScenarioCode) : null;
+  const configSnapshot = logScenario ? getAppliedScenarioConfig(logScenario.key) : null;
 
   return (
     <div className="operation-config-page monitoring-page">
       <div className="operation-config-page-heading monitoring-heading">
         <div>
           <Breadcrumb items={[{ title: 'Operation Config' }, { title: 'Monitoring Scenarios' }]} />
-          <h1>Monitoring Scenarios</h1>
+          <RoutingHeading>Monitoring Scenarios</RoutingHeading>
           <p>Define monitoring scenarios and configure their complete processing flows.</p>
         </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Create Scenario</Button>
@@ -99,11 +95,9 @@ export default function MonitoringScenarioListPage() {
             rowKey="key"
             dataSource={scenarioRows}
             pagination={false}
-            scroll={{ x: 1320 }}
+            scroll={{ x: 1100 }}
             columns={[
               { title: 'Scenario Code', dataIndex: 'scenarioCode', width: 300, render: (value) => <code>{value}</code> },
-              { title: 'Country', dataIndex: 'country', width: 100 },
-              { title: 'Tenant', dataIndex: 'tenant', width: 120 },
               {
                 title: 'Description',
                 dataIndex: 'description',
@@ -118,14 +112,14 @@ export default function MonitoringScenarioListPage() {
                 title: 'Enabled',
                 width: 100,
                 render: (_, record) => {
-                  const configComplete = isScenarioConfigComplete(getAppliedScenarioConfig(record.scenarioCode));
+                  const configComplete = isScenarioConfigComplete(getAppliedScenarioConfig(record.key));
                   return (
                     <Tooltip title={configComplete ? undefined : 'Complete and save the configuration before enabling this scenario.'}>
                       <span>
                         <Switch
                           checked={enabledByCode[record.scenarioCode] ?? false}
                           disabled={!configComplete}
-                          onChange={(nextEnabled) => requestEnabledChange(record.scenarioCode, nextEnabled)}
+                          onChange={(nextEnabled) => requestEnabledChange(record, nextEnabled)}
                         />
                       </span>
                     </Tooltip>
@@ -140,7 +134,7 @@ export default function MonitoringScenarioListPage() {
                 width: 150,
                 fixed: 'right',
                 render: (_, record) => {
-                  const configComplete = isScenarioConfigComplete(getAppliedScenarioConfig(record.scenarioCode));
+                  const configComplete = isScenarioConfigComplete(getAppliedScenarioConfig(record.key));
                   return (
                     <Space size="middle">
                       <Button type="link" onClick={() => navigate(`/operation-config/monitoring-scenarios/${record.scenarioCode}`)}>
@@ -169,11 +163,11 @@ export default function MonitoringScenarioListPage() {
                 type="primary"
                 disabled={!createValid}
                 onClick={() => {
-                  if (!createScenario(draftCode, draftCountry, draftTenant, draftDescription)) {
+                  if (!createScenario(draftCode, scope, draftDescription)) {
                     message.error('Scenario Code already exists.');
                     return;
                   }
-                  setScenarioRows(getScenarioDefinitions());
+                  setScenarioRows(getScenarioDefinitions(scope));
                   setEnabledByCode((current) => ({ ...current, [draftCode]: false }));
                   message.success('Demo scenario created');
                   setCreateOpen(false);
@@ -196,26 +190,7 @@ export default function MonitoringScenarioListPage() {
             onChange={(event) => setDraftCode(event.target.value)}
           />
           {codeValidationMessage && <div className="monitoring-field-help">{codeValidationMessage}</div>}
-          <label className="monitoring-field-label monitoring-required-label">Country</label>
-          <Select
-            showSearch
-            value={draftCountry || undefined}
-            placeholder="Select Country"
-            options={partyTenantCountryOptions}
-            onChange={(country) => {
-              setDraftCountry(country);
-              setDraftTenant('');
-            }}
-          />
-          <label className="monitoring-field-label monitoring-required-label">Tenant</label>
-          <Select
-            showSearch
-            value={draftTenant || undefined}
-            placeholder={draftCountry ? 'Select Tenant' : 'Select Country first'}
-            options={tenantOptions}
-            disabled={!draftCountry}
-            onChange={setDraftTenant}
-          />
+          <RoutingQueryContext query={{ country: scope.country, tenant: scope.tenant }} />
           <label className="monitoring-field-label monitoring-required-label">Description</label>
           <Input.TextArea rows={4} value={draftDescription} maxLength={DESCRIPTION_MAX_LENGTH} showCount onChange={(event) => setDraftDescription(event.target.value)} />
         </div>
@@ -226,7 +201,7 @@ export default function MonitoringScenarioListPage() {
           size="small"
           rowKey="key"
           pagination={false}
-          dataSource={configSnapshot?.evaluationMode === 'STATE_BRANCHING' ? logRows : []}
+          dataSource={logScenario?.key === logScenarioCode && configSnapshot?.evaluationMode === 'STATE_BRANCHING' ? logRows : []}
           expandable={{
             expandedRowRender: (record) => (
               <pre className="monitoring-snapshot-preview">{JSON.stringify({ scenarioCode: logScenarioCode, description: logScenario?.description, matchedBranch: record.branchCode, config: configSnapshot }, null, 2)}</pre>

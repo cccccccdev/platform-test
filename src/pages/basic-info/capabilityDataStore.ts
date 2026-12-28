@@ -31,6 +31,16 @@ export interface BusinessTypeItem {
 
 const CONFIGURED_BT_DATA: BusinessTypeItem[] = [
   {
+    key: 'bt_bank_account_credit', name: 'BANK_ACCOUNT_CREDIT', isExpand: true,
+    abilities: [
+      { key: 'ab_bank_transfer_inter', name: 'TRANSFER_INTER', direction: 'Outbound', operateTime: '—', operator: 'Demo', isExpand: true, actions: [{ key: 'act_bank_transfer', name: 'TRANSACTION', operateTime: '—', operator: 'Demo' }] },
+      { key: 'ab_bank_transfer_intra', name: 'TRANSFER_INTRA', direction: 'Outbound', operateTime: '—', operator: 'Demo', isExpand: true, actions: [{ key: 'act_bank_transfer_intra', name: 'TRANSACTION', operateTime: '—', operator: 'Demo' }] },
+      { key: 'ab_bank_customer_validation_inter', name: 'CUSTOMER_VALIDATION_INTER', direction: 'Outbound', operateTime: '—', operator: 'Demo', isExpand: true, actions: [{ key: 'act_bank_customer_validation_inter_query', name: 'QUERY', operateTime: '—', operator: 'Demo' }] },
+      { key: 'ab_bank_customer_validation_intra', name: 'CUSTOMER_VALIDATION_INTRA', direction: 'Outbound', operateTime: '—', operator: 'Demo', isExpand: true, actions: [{ key: 'act_bank_customer_validation_intra_query', name: 'QUERY', operateTime: '—', operator: 'Demo' }] },
+    ],
+  },
+  { key:'bt_pos', name:'POS', isExpand:true, abilities:[{ key:'ab_pos_purchase',name:'PURCHASE',operateTime:'—',operator:'Demo',isExpand:true,actions:[{key:'act_pos_purchase',name:'TRANSACTION',operateTime:'—',operator:'Demo'}] }] },
+  {
     key: 'bt_test', name: 'TEST', isExpand: true,
     abilities: [
       {

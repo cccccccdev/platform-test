@@ -2,14 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
 import type { ConfigAbility } from './types';
 import { useChannelInstitutionStore } from './channelInstitutionStore';
 import { coboAssetRouteScope, coboPayoutAssetRoutes } from './coboAssetRouteFixture';
+import { ROUTING_DEMO_CHANNEL, routingDemoAssetRoutes } from './routingDemoFixture';
+import SupportSyncModal, { type SyncRequest } from './SupportSyncModal';
+import { getSyncTargets, useRoutingServiceSupportStore } from './routingServiceSupportStore';
+
+import { supportsAssetRoute, type AssetRouteAbility } from './assetRouteAbilities';
 
 const { Text } = Typography;
-
-type AssetRouteAbility = 'ON_RAMP' | 'OFF_RAMP' | 'PAY_OUT';
 
 interface AssetRouteProfile {
   ability: AssetRouteAbility;
@@ -22,7 +26,7 @@ interface AssetRouteProfile {
   showInstitution: boolean;
 }
 
-interface AssetRoute {
+export interface AssetRoute {
   id: string;
   businessType: 'STABLECOIN';
   ability: string;
@@ -78,7 +82,6 @@ const ASSET_ROUTE_PROFILES: Record<AssetRouteAbility, AssetRouteProfile> = {
     showInstitution: false,
   },
 };
-const ASSET_ROUTE_ABILITIES = new Set<AssetRouteAbility>(Object.keys(ASSET_ROUTE_PROFILES) as AssetRouteAbility[]);
 const CHAIN_OPTIONS = [
   { value: 'ERC20', label: 'ERC20' },
   { value: 'TRC20', label: 'TRC20' },
@@ -164,8 +167,10 @@ const initialRecordsByScope = ['ALIYUN', 'BD', 'MFB'].reduce<Record<string, Asse
 }, {});
 
 initialRecordsByScope[`${coboAssetRouteScope.channel}::${coboAssetRouteScope.cloud}::${coboAssetRouteScope.environment}::${coboAssetRouteScope.ability}`] = structuredClone(coboPayoutAssetRoutes);
+const demoAssetScopes = Object.fromEntries(['DAILY','PROD'].map(env=>[`${ROUTING_DEMO_CHANNEL}::ONELOOP_INFRA::${env}::PAY_OUT`,structuredClone(routingDemoAssetRoutes)]));
+Object.assign(initialRecordsByScope,demoAssetScopes);
 
-const useAssetRouteStore = create<AssetRouteStore>((set) => ({
+export const useAssetRouteStore = create<AssetRouteStore>()(persist((set) => ({
   recordsByScope: initialRecordsByScope,
   saveRoute: (scope, route) => set((state) => {
     const current = state.recordsByScope[scope] ?? [];
@@ -179,7 +184,8 @@ const useAssetRouteStore = create<AssetRouteStore>((set) => ({
       },
     };
   }),
-}));
+}), { name:'routing-channel-assets-v1',version:1,migrate:persisted=>{const old=persisted as Partial<AssetRouteStore>; return {...old,recordsByScope:{...demoAssetScopes,...old.recordsByScope}};} }));
+if(typeof window!=='undefined')window.addEventListener('storage',event=>{if(event.key==='routing-channel-assets-v1')void useAssetRouteStore.persist.rehydrate();});
 
 function formatOperationTime() {
   const now = new Date();
@@ -238,8 +244,8 @@ export default function ChannelInfoAssetRoutePage({
 }) {
   const currencies = useBasicInfoReferenceStore((state) => state.currencies);
   const abilityOptions = useMemo(() => configuredAbilities
-    .filter((item) => item.bt === 'STABLECOIN' && ASSET_ROUTE_ABILITIES.has(item.ability as AssetRouteAbility))
-    .map((item) => item.ability as AssetRouteAbility), [configuredAbilities]);
+    .filter((item) => supportsAssetRoute(item.bt, item.ability) && item.versions.some(version=>version.badges.some(badge=>badge.cloud===cloud&&badge.env===env)))
+    .map((item) => item.ability as AssetRouteAbility), [configuredAbilities,cloud,env]);
   const [ability, setAbility] = useState<AssetRouteAbility>();
   const profile = ability ? ASSET_ROUTE_PROFILES[ability] : undefined;
   const scope = ability ? `${channelCode}::${cloud}::${env}::${ability}` : '';
@@ -248,6 +254,7 @@ export default function ChannelInfoAssetRoutePage({
   const saveRoute = useAssetRouteStore((state) => state.saveRoute);
   const institutionMappings = useChannelInstitutionStore((state) => state.records);
   const [modalOpen, setModalOpen] = useState(false);
+  const [syncRequest, setSyncRequest] = useState<SyncRequest>();
   const [editing, setEditing] = useState<AssetRoute | null>(null);
   const [form] = Form.useForm<AssetRouteForm>();
   const sourceCurrencyCode = Form.useWatch('sourceCurrency', form);
@@ -316,7 +323,7 @@ export default function ChannelInfoAssetRoutePage({
         message.error('The same Asset Route and Institution rule already exists in the current Ability and environment.');
         return;
       }
-      saveRoute(scope, {
+      const saved: AssetRoute = {
         id: editing?.id ?? `asset_route_${Date.now()}`,
         businessType: 'STABLECOIN',
         ability,
@@ -329,7 +336,12 @@ export default function ChannelInfoAssetRoutePage({
         maxSourceAmount: normalizeAmount(values.maxSourceAmount, profile.sourceType === 'Fiat' ? 2 : values.decimal),
         operator: 'Current User',
         operationTime: formatOperationTime(),
-      });
+      };
+      saveRoute(scope, saved);
+      const syncScope = { channel: channelCode, cloud, environment: env };
+      const supportSource = { ...saved, kind: 'asset' as const };
+      if (editing) useRoutingServiceSupportStore.getState().refreshSource(syncScope, saved.businessType, ability, supportSource);
+      if (!editing && getSyncTargets(syncScope,saved.businessType,ability,saved.country, 'asset').length) setSyncRequest({scope:syncScope,businessType:saved.businessType,ability,source:supportSource});
       setModalOpen(false);
       message.success(editing ? 'Asset Route updated and effective immediately.' : 'Asset Route created and effective immediately.');
     } catch {
@@ -363,6 +375,7 @@ export default function ChannelInfoAssetRoutePage({
 
   return (
     <div className="channel-info-institution channel-info-asset-route">
+      {syncRequest && <SupportSyncModal request={syncRequest} onClose={() => setSyncRequest(undefined)} />}
         <Tabs activeKey="STABLECOIN" items={[{ key: 'STABLECOIN', label: 'STABLECOIN' }]} />
         <Tabs
           activeKey={ability}

@@ -1,38 +1,46 @@
-import { Breadcrumb, Button, Form, Input, InputNumber, message, Modal, Select, Space, Switch, Table } from 'antd';
+import { downloadServiceChannels } from './serviceChannelExport';
+import RoutingQueryForm from './RoutingQueryForm';
+import RoutingServiceFields from './RoutingServiceFields';
+import { Breadcrumb, Button, Form, Input, InputNumber, message, Modal, Select, Space, Switch, Table, Tag, Tooltip } from 'antd';
+import { DownloadOutlined, ControlOutlined, FileTextOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { useHref, useSearchParams } from 'react-router-dom';
-import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
-import { useBusinessTypeStore } from '../basic-info/businessTypeReferenceData';
+import { useHref, useOutletContext } from 'react-router-dom';
+import type { RoutingScope } from '../basic-info/routingCloudStore';
+import { useServiceChannelRecords } from './useServiceChannelRecords';
 import { defaultOperationFilters, operationRowKey, queryServiceChannelOperations, useServiceChannelOperations, type OperationEnvironment, type OperationFilters, type ServiceChannelOperation } from './serviceChannelOperationDemo';
 
 type ConfigFields = { priority: number; weight: number };
 const options = (values: string[]) => values.map((value) => ({ value, label: value }));
 
 export default function ServiceChannelOperationPage() {
-  const [params] = useSearchParams();
-  const detailHref = useHref('/operation-config/business-type-service-channel/details');
-  const requestedEnvironment = params.get('environment');
-  const environment: OperationEnvironment = requestedEnvironment === 'DAILY' || requestedEnvironment === 'PRE' ? requestedEnvironment : 'PROD';
-  const records = useServiceChannelOperations((state) => state.rowsByEnvironment[environment]);
-  const submit = useServiceChannelOperations((state) => state.submit);
-  const countries = useBasicInfoReferenceStore((state) => state.countries);
-  const businessTypes = useBusinessTypeStore((state) => state.records);
+  const scope=useOutletContext<RoutingScope|undefined>();
+  if(!scope)return <div className="operation-config-placeholder">Please select Country and Tenant.</div>;
+  return <ServiceChannelContent key={`${scope.country}:${scope.tenant}:${scope.cloud}:${scope.environment}`} scope={scope}/>;
+}
+function ServiceChannelContent({scope}:{scope:RoutingScope}) {
+  const detailHref=useHref('/operation-config/business-type-service-channel/details');
+  const environment:OperationEnvironment=scope.environment;
+  const records = useServiceChannelRecords(environment, scope.country, scope);
+  const submit = useServiceChannelOperations(state => state.submit);
   const [filters] = Form.useForm<OperationFilters>();
   const [configForm] = Form.useForm<ConfigFields>();
-  const [query, setQuery] = useState<OperationFilters>(defaultOperationFilters);
+  const defaults=scope.country==='GSA'?{country:scope.country,businessType:'STABLECOIN',service:'PAY_OUT'}:{...defaultOperationFilters,country:scope.country};
+  const [exportOpen, setExportOpen] = useState(false);
+  const [query, setQuery] = useState<OperationFilters>(defaults);
   const [config, setConfig] = useState<ServiceChannelOperation>();
   const [messageApi, messageContext] = message.useMessage();
   const rows = queryServiceChannelOperations(records, query);
 
   function channelDetailsUrl(row: ServiceChannelOperation, mode: 'detail' | 'modify') {
-    const search = new URLSearchParams({ record: operationRowKey(row), mode, environment });
+    const search = new URLSearchParams({ record: operationRowKey(row), mode, environment, country: scope.country, tenant: scope.tenant });
     return `${detailHref}?${search.toString()}`;
   }
 
   function runQuery(values: OperationFilters) {
     try {
-      queryServiceChannelOperations(records, values);
-      setQuery(values);
+      const next = { ...values, country: scope.country };
+      queryServiceChannelOperations(records, next);
+      setQuery(next);
     } catch (error) {
       messageApi.error((error as Error).message);
     }
@@ -61,30 +69,26 @@ export default function ServiceChannelOperationPage() {
 
   return <div className="operation-config-page">
     {messageContext}
-    <div className="availability-monitoring-heading">
-      <Breadcrumb items={[{ title: 'Operation Config' }, { title: 'Business Type - Service Channel' }]} />
-      <h1>Service Channel Operation Information</h1>
+    <div className="availability-monitoring-heading asset-route-heading">
+      <Breadcrumb items={[{ title: 'Operation Config' }, { title: 'Service Channel' }]} />
+      <div className="routing-page-heading-row">
+        <h1>Service Channel Information</h1>
+        <Tag color="green">{scope.country} - {scope.tenant} - {scope.environment}</Tag>
+        <Button style={{ marginLeft: 'auto' }} icon={<DownloadOutlined />} disabled={!records.length} onClick={() => setExportOpen(true)}>Export</Button>
+      </div>
     </div>
     <div className="availability-monitoring-content">
-      <Form form={filters} initialValues={defaultOperationFilters} onFinish={runQuery} className="availability-monitoring-filter-card service-channel-operation-filters">
+      <RoutingQueryForm form={filters} initialValues={defaults} onQuery={runQuery} requiredFields={['businessType', 'service']}>
         <div className="service-channel-operation-filter-grid">
+          <RoutingServiceFields required />
           <Form.Item label="Service Channel" name="serviceChannel"><Input /></Form.Item>
-          <Form.Item label="Country" name="country"><Select allowClear showSearch options={options(countries.map(({ code }) => code))} /></Form.Item>
-          <Form.Item label="Business Type" name="businessType"><Select allowClear showSearch options={options(businessTypes.map(({ businessType }) => businessType))} /></Form.Item>
-          <Form.Item label="Service" name="service"><Input /></Form.Item>
         </div>
-        <Space className="route-event-filter-actions">
-          <Button onClick={() => { filters.resetFields(); setQuery(defaultOperationFilters); }}>Reset</Button>
-          <Button type="primary" htmlType="submit">Query</Button>
-        </Space>
-      </Form>
+      </RoutingQueryForm>
       <section className="availability-monitoring-table-card service-channel-operation-table-card">
-        <Table<typeof records[number]> className="service-channel-operation-table" rowKey={operationRowKey} dataSource={rows} scroll={{ x: 1650 }}
+        <Table<typeof records[number]> className="service-channel-operation-table" rowKey={operationRowKey} dataSource={rows} scroll={{ x: 1450 }}
           columns={[
-            { title: 'Service Channel', dataIndex: 'serviceChannel', width: 180 },
-            { title: 'Business Type', dataIndex: 'businessType', width: 230 },
-            { title: 'Service', dataIndex: 'service', width: 110 },
-            { title: 'Country', dataIndex: 'country', width: 90 },
+            { title: 'Service Channel', dataIndex: 'serviceChannel', width: 340 },
+            { title: 'Ability', dataIndex: 'ability', width: 180 },
             { title: 'Party', dataIndex: 'party', width: 125 },
             { title: 'Priority', dataIndex: 'priority', width: 82 },
             { title: 'Weight', dataIndex: 'weight', width: 82 },
@@ -97,15 +101,26 @@ export default function ServiceChannelOperationPage() {
             { title: 'Updatable Status', width: 145, render: (_, row) => row.pending ? 'Reviewing' : 'updateable' },
             { title: 'Operator', dataIndex: 'operator', width: 125 },
             { title: 'Operation Time', dataIndex: 'operationTime', width: 180 },
-            { title: 'Operations', fixed: 'right', width: 260, render: (_, row) => <Space>
-              <Button type="primary" href={channelDetailsUrl(row, 'detail')} target="_blank" rel="noopener noreferrer">Detail</Button>
-              <Button type="primary" disabled={Boolean(row.pending)} href={row.pending ? undefined : channelDetailsUrl(row, 'modify')} target="_blank" rel="noopener noreferrer">Modify</Button>
-              <Button type="primary" disabled={Boolean(row.pending)} onClick={() => openConfig(row)}>Config</Button>
+            { title: 'Operations', fixed: 'right', width: 108, render: (_, row) => <Space size={4}>
+              <Tooltip title="Details"><Button type="link" className="service-channel-operation-icon" aria-label="Details" icon={<FileTextOutlined />} href={channelDetailsUrl(row, 'detail')} target="_blank" rel="noopener noreferrer" /></Tooltip>
+              <Tooltip title="Priority & Weight"><span><Button type="link" className="service-channel-operation-icon" aria-label="Priority & Weight" icon={<ControlOutlined />} disabled={Boolean(row.pending)} onClick={() => openConfig(row)} /></span></Tooltip>
             </Space> },
           ]} />
       </section>
     </div>
-    <Modal forceRender title="Config" open={Boolean(config)} width={520} onCancel={() => setConfig(undefined)} onOk={() => configForm.submit()}>
+    <Modal title="Export Service Channels" open={exportOpen} okText="Download"
+      onCancel={() => setExportOpen(false)}
+      onOk={() => {
+        try {
+          downloadServiceChannels(scope, records);
+          setExportOpen(false);
+        } catch {
+          messageApi.error('Export failed. Please try again.');
+        }
+      }}>
+      <p>All Service Channel information for Country <strong>{scope.country}</strong>, Tenant <strong>{scope.tenant}</strong> and Env <strong>{environment}</strong> will be exported.</p>
+    </Modal>
+    <Modal forceRender title="Priority & Weight" open={Boolean(config)} width={520} onCancel={() => setConfig(undefined)} onOk={() => configForm.submit()}>
       <Form form={configForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} onFinish={saveConfig} className="service-channel-operation-dialog">
         <Form.Item label="Service Channel"><Input disabled value={config?.serviceChannel} /></Form.Item>
         <Form.Item label="Business Type"><Select disabled value={config?.businessType} options={options(config ? [config.businessType] : [])} /></Form.Item>

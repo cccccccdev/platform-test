@@ -1,3 +1,4 @@
+import RoutingQueryForm from './RoutingQueryForm';
 import { Breadcrumb, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs } from 'antd';
 import { useState } from 'react';
 import { create } from 'zustand';
@@ -58,20 +59,16 @@ export default function ScheduleTransPage() {
       <h1>Schedule Trans</h1>
     </div>
     <div className="availability-monitoring-content">
-      <Form form={filterForm} initialValues={initialFilters} onFinish={setQuery} className="availability-monitoring-filter-card">
+      <RoutingQueryForm form={filterForm} initialValues={initialFilters} onQuery={setQuery} onReset={() => setQuery(initialFilters)}>
         <div className="schedule-trans-filters">
           <Form.Item label="Business Type"><Input disabled value="BANK_ACCOUNT_CREDIT" /></Form.Item>
           <Form.Item label="Institution Name" name="name"><Input /></Form.Item>
           <Form.Item label="Rule Status" name="ruleStatus"><Select allowClear options={options(['ENABLE', 'DISABLE'])} /></Form.Item>
           <Form.Item label="Institution Code" name="code"><Input /></Form.Item>
           <Form.Item label="Status" name="status"><Select allowClear options={options(['ON', 'OFF'])} /></Form.Item>
-          <Space className="route-event-filter-actions">
-            <Button onClick={() => { filterForm.resetFields(); setQuery(initialFilters); }}>Reset</Button>
-            <Button htmlType="submit" type="primary">Query</Button>
-          </Space>
         </div>
         <Tabs activeKey="NG" items={[{ key: 'NG', label: 'NG' }]} />
-      </Form>
+      </RoutingQueryForm>
       <section className="availability-monitoring-table-card">
         <div className="schedule-trans-actions">
           <Button type="primary" disabled={!scope.length} onClick={() => openEdit('bulk')}>Bulk Modify</Button>

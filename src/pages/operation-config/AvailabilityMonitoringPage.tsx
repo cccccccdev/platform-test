@@ -1,161 +1,63 @@
+import RoutingQueryForm from './RoutingQueryForm';
+import RoutingServiceFields from './RoutingServiceFields';
+import RoutingHeading from './RoutingHeading';
+import { inOperationScope, type OperationScope } from './operationScope';
 import { useMemo, useState } from 'react';
-import { Breadcrumb, Button, Input, Popconfirm, Select, Space, Switch, Table, message } from 'antd';
-import { useNavigate } from 'react-router-dom';
-import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
-import { useBusinessTypeStore } from '../basic-info/businessTypeReferenceData';
-import { getTenantOptionsByCountry } from '../basic-info/partyTenantReferenceData';
+import { Breadcrumb, Button, Form, Input, Popconfirm, Select, Space, Switch, Table, message } from 'antd';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import {
   type AvailabilityMonitoringRecord,
   type AvailabilityMonitoringStatus,
   useAvailabilityMonitoringStore,
 } from './availabilityMonitoringDemo';
 
-interface AvailabilityMonitoringFilters {
-  country?: string;
-  tenant?: string;
+type AvailabilityMonitoringFilters = {
   businessType?: string;
-  service: string;
-  serviceChannel: string;
+  service?: string;
+  serviceChannel?: string;
   status?: AvailabilityMonitoringStatus;
-}
-
-const initialFilters: AvailabilityMonitoringFilters = {
-  country: 'NG',
-  tenant: 'PALMPAY',
-  businessType: 'BANK_ACCOUNT_CREDIT',
-  service: 'TRANSFER',
-  serviceChannel: 'NIBSS',
-  status: undefined,
-};
-
-const emptyQuery: AvailabilityMonitoringFilters = {
-  country: undefined,
-  tenant: undefined,
-  businessType: undefined,
-  service: '',
-  serviceChannel: '',
-  status: undefined,
 };
 
 const normalize = (value: string) => value.trim().toLowerCase();
 
 export default function AvailabilityMonitoringPage() {
   const navigate = useNavigate();
-  const countries = useBasicInfoReferenceStore((state) => state.countries);
-  const businessTypes = useBusinessTypeStore((state) => state.records);
-  const records = useAvailabilityMonitoringStore((state) => state.records);
+  const scope = useOutletContext<OperationScope>();
+  const allRecords = useAvailabilityMonitoringStore((state) => state.records);
+  const records = useMemo(() => allRecords.filter(row => inOperationScope(row, scope)), [allRecords, scope]);
   const deleteRecord = useAvailabilityMonitoringStore((state) => state.deleteRecord);
   const setStatus = useAvailabilityMonitoringStore((state) => state.setStatus);
-  const [filters, setFilters] = useState<AvailabilityMonitoringFilters>(initialFilters);
-  const [query, setQuery] = useState<AvailabilityMonitoringFilters>(emptyQuery);
-
-  const countryOptions = useMemo(() => countries
-    .map(({ code }) => ({ value: code, label: code })), [countries]);
-  const businessTypeOptions = useMemo(() => businessTypes
-    .map(({ businessType }) => ({ value: businessType, label: businessType })), [businessTypes]);
-  const tenantOptions = filters.country ? getTenantOptionsByCountry(filters.country) : [];
+  const [form] = Form.useForm<AvailabilityMonitoringFilters>();
+  const [query, setQuery] = useState<AvailabilityMonitoringFilters>({});
 
   const filteredRecords = useMemo(() => records.filter((record) => {
-    if (query.country && record.country !== query.country) return false;
-    if (query.tenant && record.tenant !== query.tenant) return false;
     if (query.businessType && record.businessType !== query.businessType) return false;
     if (query.status && record.status !== query.status) return false;
-    if (query.service && !normalize(record.service).includes(normalize(query.service))) return false;
+    if (query.service && record.service !== query.service) return false;
     if (query.serviceChannel && !normalize(record.serviceChannel).includes(normalize(query.serviceChannel))) return false;
     return true;
   }), [query, records]);
-
-  const patchFilters = (patch: Partial<AvailabilityMonitoringFilters>) => {
-    setFilters((current) => ({ ...current, ...patch }));
-  };
-
-  const reset = () => {
-    setFilters(emptyQuery);
-    setQuery(emptyQuery);
-  };
 
   return (
     <div className="operation-config-page availability-monitoring-page">
       <div className="availability-monitoring-heading">
         <Breadcrumb items={[
           { title: 'Operation Config' },
-          { title: 'Availability monitoring' },
+          { title: 'Availability Monitoring' },
         ]} />
-        <h1>Availability monitoring</h1>
+        <RoutingHeading>Availability Monitoring</RoutingHeading>
       </div>
 
       <div className="availability-monitoring-content">
-        <section className="availability-monitoring-filter-card">
-          <div className="availability-monitoring-filter-grid">
-            <label>
-              <span>Country :</span>
-              <Select
-                allowClear
-                showSearch
-                value={filters.country}
-                options={countryOptions}
-                placeholder="Country"
-                onChange={(country) => patchFilters({ country, tenant: undefined })}
-              />
-            </label>
-            <label>
-              <span>Tenant :</span>
-              <Select
-                allowClear
-                showSearch
-                value={filters.tenant}
-                options={tenantOptions}
-                disabled={!filters.country}
-                placeholder={filters.country ? 'Tenant' : 'Select Country first'}
-                onChange={(tenant) => patchFilters({ tenant })}
-              />
-            </label>
-            <label>
-              <span>Service Channel :</span>
-              <Input
-                value={filters.serviceChannel}
-                placeholder="Service Channel"
-                onChange={(event) => patchFilters({ serviceChannel: event.target.value })}
-              />
-            </label>
-            <label>
-              <span>Business Type :</span>
-              <Select
-                allowClear
-                showSearch
-                value={filters.businessType}
-                options={businessTypeOptions}
-                placeholder="Business Type"
-                onChange={(businessType) => patchFilters({ businessType })}
-              />
-            </label>
-            <label>
-              <span>Service :</span>
-              <Input
-                value={filters.service}
-                placeholder="Service"
-                onChange={(event) => patchFilters({ service: event.target.value })}
-              />
-            </label>
-            <label>
-              <span>Status :</span>
-              <Select
-                allowClear
-                value={filters.status}
-                options={[
-                  { value: 'ON', label: 'ON' },
-                  { value: 'OFF', label: 'OFF' },
-                ]}
-                placeholder="Status"
-                onChange={(status) => patchFilters({ status })}
-              />
-            </label>
+        <RoutingQueryForm form={form} onQuery={setQuery} onReset={() => setQuery({})}>
+          <div className="asset-route-filter-grid">
+            <Form.Item label="Service Channel" name="serviceChannel"><Input allowClear /></Form.Item>
+            <RoutingServiceFields />
+            <Form.Item label="Status" name="status">
+              <Select allowClear options={[{ value: 'ON' }, { value: 'OFF' }]} />
+            </Form.Item>
           </div>
-          <Space className="availability-monitoring-filter-actions">
-            <Button onClick={reset}>Reset</Button>
-            <Button type="primary" onClick={() => setQuery({ ...filters })}>Query</Button>
-          </Space>
-        </section>
+        </RoutingQueryForm>
 
         <section className="availability-monitoring-table-card">
           <Button

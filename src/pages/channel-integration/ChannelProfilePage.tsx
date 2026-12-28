@@ -1,3 +1,4 @@
+import { routingDemoChannelProfiles, routingDemoProfileScopes } from '../../mock/data';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -24,6 +25,7 @@ import { AnnouncementChrome } from '../../components/AnnouncementOverlays';
 import { businessTypeOptions, partyOptions } from '../../mock/data';
 import { countryCodeOptions } from '../../mock/countries';
 import { getCreatedIntegrationRecord } from './channelCreationStore';
+import { getChannelBusinessTypeScopes, saveChannelBusinessTypeScopes } from './channelBusinessTypeScope';
 import { isBusinessTypeScopeComplete, toBusinessTypeScopes, toPartyScopes } from './integrationScope';
 import { approverPresets, getApproverPreset } from './approvalPresets';
 
@@ -162,16 +164,13 @@ export default function ChannelProfilePage() {
 
   const createdRecord = useMemo(() => getCreatedIntegrationRecord(channelCode), [channelCode]);
 
-  const profileRecord = createdRecord ?? (channelCode === 'COBO' ? coboIntegrationRecord : undefined);
-  const [businessTypes, setBusinessTypes] = useState<BusinessTypeRow[]>(() => {
-    if (!profileRecord) return [{ bt: 'WALLET_DEBIT', mode: 'CONFIG', countries: ['TZ'], operator: 'zihao.ye', operationTime: '2026-08-24 07:33:39' }];
-    const rows = new Map<string, BusinessTypeRow>();
-    profileRecord.partyScopes.forEach(({ capabilities }) => capabilities.forEach((capability) => {
-      const existing = rows.get(capability.businessType);
-      rows.set(capability.businessType, { bt: capability.businessType, mode: capability.integrationType, countries: Array.from(new Set([...(existing?.countries || []), ...capability.countries])), operator: 'current.user', operationTime: now() });
-    }));
-    return Array.from(rows.values());
-  });
+  const demoScope = routingDemoChannelProfiles[channelCode];
+  const routingDemoRecord: IntegrationRecord | undefined = demoScope ? { recordId:demoScope.recordId,recordName:`${channelCode} Routing Integration`,partyScopes: [...new Set(routingDemoProfileScopes(channelCode).map(scope=>scope.party))].map(party=>({party,capabilities:routingDemoProfileScopes(channelCode).filter(scope=>scope.party===party).map(scope=>({businessType:scope.businessType,integrationType:'CONFIG' as const,countries:scope.countries}))})),prdDocuments:'Routing Demo Integration',operator:'Demo',operationTime:'2026-12-22 10:00:00',linkedToGroup:true } : undefined;
+  const profileRecord = createdRecord ?? (channelCode === 'COBO' ? coboIntegrationRecord : routingDemoRecord);
+  const [businessTypes, setBusinessTypes] = useState<BusinessTypeRow[]>(() => getChannelBusinessTypeScopes(channelCode));
+  useEffect(() => {
+    saveChannelBusinessTypeScopes(channelCode, businessTypes);
+  }, [channelCode, businessTypes]);
   const [parties, setParties] = useState<PartyRow[]>(() => profileRecord
     ? profileRecord.partyScopes.map(({ party }) => ({ party, operator: 'current.user', operationTime: now() }))
     : [{ party: 'TMUL', operator: 'zihao.ye', operationTime: '2026-08-24 07:33:56' }]);

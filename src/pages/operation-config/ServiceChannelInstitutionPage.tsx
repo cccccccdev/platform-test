@@ -1,109 +1,159 @@
-import { Breadcrumb, Button, Form, Input, message, Modal, Select, Space, Switch, Table } from 'antd';
+import RoutingQueryForm from './RoutingQueryForm';
+import RoutingServiceFields from './RoutingServiceFields';
+import { Breadcrumb, Button, Form, Input, message, Modal, Select, Switch, Table, Tag } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
-import { useBusinessTypeStore } from '../basic-info/businessTypeReferenceData';
+import { useOutletContext } from 'react-router-dom';
+import type { RoutingScope } from '../basic-info/routingCloudStore';
+import { projectRoutingRelations, useRoutingServiceSupportStore } from '../channel-integration/routingServiceSupportStore';
+import RoutingQueryContext from './RoutingQueryContext';
 import { useInstitutionReferenceStore } from '../basic-info/institutionReferenceData';
-import { defaultInstitutionFilters, defaultPosInstitutionFilters, getInstitutionBulkTargets, parsePosInstitution, queryInstitutions, useServiceChannelInstitutions, type InstitutionBulkFilters, type InstitutionOperation, type InstitutionOperationFilters, type InstitutionOperationEnvironment } from './serviceChannelInstitutionDemo';
+import { getInstitutionBulkTargets, parsePosInstitution, queryInstitutions, type InstitutionBulkFilters, type InstitutionOperation, type InstitutionOperationFilters } from './serviceChannelInstitutionDemo';
 
-const options = (values: string[]) => [...new Set(values)].map((value) => ({ value, label: value }));
+const options = (values: string[]) => [...new Set(values.filter(Boolean))].map(value => ({ value, label: value }));
 type BulkFields = InstitutionBulkFilters & { status: 'ON' | 'OFF' };
+const statusOptions = options(['ON', 'OFF']);
+export default function ServiceChannelInstitutionPage() {
+  const scope = useOutletContext<RoutingScope | undefined>();
+  if (!scope) return <div className="operation-config-placeholder">Please select Country and Tenant.</div>;
+  return <InstitutionContent key={`${scope.country}:${scope.tenant}:${scope.cloud}:${scope.environment}`} scope={scope} />;
+}
 
-export default function ServiceChannelInstitutionPage({ posOnly = false }: { posOnly?: boolean }) {
-  const title = posOnly ? 'POS Service Channel Institution' : 'Service Channel Institution';
-  const defaults = posOnly ? defaultPosInstitutionFilters : defaultInstitutionFilters;
-  const [params] = useSearchParams();
-  const env = params.get('environment');
-  const environment: InstitutionOperationEnvironment = env === 'DAILY' || env === 'UAT' ? env : 'PROD';
-  const records = useServiceChannelInstitutions((state) => state.rowsByEnvironment[environment]);
-  const updateStatus = useServiceChannelInstitutions((state) => state.updateStatus);
-  const bulkUpdateStatus = useServiceChannelInstitutions((state) => state.bulkUpdateStatus);
-  const businessTypes = useBusinessTypeStore((state) => state.records);
-  const countries = useBasicInfoReferenceStore((state) => state.countries);
-  const institutions = useInstitutionReferenceStore((state) => state.records);
+function InstitutionContent({ scope }: { scope: RoutingScope }) {
+  const { channels, bindings, relations, updateStatus } = useRoutingServiceSupportStore();
+  const records: InstitutionOperation[] = projectRoutingRelations(scope, channels, bindings, relations)
+    .filter(row => row.kind === 'institution')
+    .map(row => ({
+      ...row, id: row.key, institutionName: row.institutionName ?? '', operationTime: row.operationTime ?? '',
+    }));
+  const institutions = useInstitutionReferenceStore(state => state.records);
   const [form] = Form.useForm<InstitutionOperationFilters>();
   const [bulkForm] = Form.useForm<BulkFields>();
+  const [query, setQuery] = useState<InstitutionOperationFilters>();
   const [bulkOpen, setBulkOpen] = useState(false);
-  const country = Form.useWatch('country', form) ?? defaults.country;
-  const [query, setQuery] = useState<InstitutionOperationFilters>(defaults);
+  const businessType = Form.useWatch('businessType', form);
+  const bulkValues = Form.useWatch([], bulkForm) as Partial<BulkFields> | undefined;
+  const pos = query?.businessType === 'POS';
+  const rows = query ? queryInstitutions(records, query) : [];
+  const institutionNames = options([
+    ...records.filter(row => row.businessType === businessType).map(row => row.institutionName),
+    ...institutions.filter(item => item.country === scope.country).map(item => item.name),
+  ]);
   const [messageApi, messageContext] = message.useMessage();
-  const rows = queryInstitutions(records, posOnly ? { ...query, businessType: 'POS' } : query);
-  const institutionNames = [...records.filter((row) => row.country === country).map((row) => row.institutionName), ...institutions.filter((item) => item.country === country).map((item) => item.name)];
-  const countryOptions = options(countries.map((item) => item.code));
-  const businessTypeOptions = options(businessTypes.map((item) => item.businessType));
-  const statusMessage = environment === 'PROD' ? 'Submitted for review.' : 'Saved successfully.';
+  const statusMessage = scope.environment === 'PROD' ? 'Submitted for review.' : 'Saved successfully.';
 
-  function saveBulk(values: BulkFields) {
-    const { status, ...filters } = values;
-    const targets = getInstitutionBulkTargets(records, posOnly, filters);
-    if (!targets.length) { messageApi.warning('No matching institution relations.'); return; }
-    try {
-      bulkUpdateStatus(environment, targets.map((row) => row.id), status === 'ON');
-      messageApi.success(statusMessage);
-      setBulkOpen(false);
-    } catch (error) { messageApi.error((error as Error).message); }
+  function changeBusinessType() {
+    form.setFieldsValue({
+      serviceChannel: undefined, institutionName: undefined,
+    });
+    setQuery(undefined);
   }
 
-  const commonColumns: TableProps<InstitutionOperation>['columns'] = [
+  function bulkTargets(values: InstitutionBulkFilters) {
+    if (!query) return [];
+    return getInstitutionBulkTargets(records, {
+      ...values, country: scope.country, businessType: query.businessType, service: query.service,
+    });
+  }
+
+  const matching = bulkTargets(bulkValues ?? {});
+  const changes = bulkValues?.status ? matching.filter(row => row.routeEnabled !== (bulkValues.status === 'ON')) : [];
+  const reviewing = matching.some(row => row.pendingStatus !== undefined);
+
+  function saveBulk(values: BulkFields) {
+    const targets = bulkTargets(values);
+    if (!targets.length) {
+      messageApi.warning('No matching institution relations.');
+      return;
+    }
+    try {
+      if (targets.some(row => row.pendingStatus !== undefined)) throw new Error('A configuration is under review.');
+      updateStatus(targets.map(row => row.id), values.status === 'ON');
+      messageApi.success(statusMessage);
+      setBulkOpen(false);
+    } catch (error) {
+      messageApi.error((error as Error).message);
+    }
+  }
+
+  const columns: TableProps<InstitutionOperation>['columns'] = [
+    { title: 'Service Channel', dataIndex: 'serviceChannel', width: 330 },
+    { title: 'Party', dataIndex: 'party', width: 135 },
+    ...(pos ? [
+      { title: 'Acquirer', render: (_: unknown, row: InstitutionOperation) => parsePosInstitution(row).acquirer },
+      { title: 'PTSP', render: (_: unknown, row: InstitutionOperation) => parsePosInstitution(row).ptsp },
+      { title: 'Processor', render: (_: unknown, row: InstitutionOperation) => parsePosInstitution(row).processor },
+      { title: 'Issuer Bank', width: 220, render: (_: unknown, row: InstitutionOperation) => {
+        const { issuerBank } = parsePosInstitution(row);
+        return row.institutionName ? `${row.institutionName} (${issuerBank})` : issuerBank;
+      } },
+      { title: 'Card Scheme', render: (_: unknown, row: InstitutionOperation) => parsePosInstitution(row).cardScheme },
+    ] : [
+      { title: 'Institution Code', dataIndex: 'institutionCode' },
+      { title: 'Institution Name', dataIndex: 'institutionName' },
+    ]),
     { title: 'Updatable Status', render: (_, row) => row.pendingStatus === undefined ? 'updateable' : 'Reviewing' },
-    { title: 'Route Status', render: (_, row) => <Switch checked={row.routeEnabled} disabled={row.pendingStatus !== undefined} aria-label={`Route Status ${row.serviceChannel} ${row.institutionCode}`} onChange={(enabled) => {
-      try { updateStatus(environment, row.id, enabled); messageApi.success(statusMessage); }
-      catch (error) { messageApi.error((error as Error).message); }
-    }} /> },
+    { title: 'Route Status', render: (_, row) => <Switch checked={row.routeEnabled} disabled={row.pendingStatus !== undefined}
+      aria-label={`Route Status ${row.serviceChannel} ${row.institutionCode}`} onChange={enabled => {
+        try {
+          updateStatus([row.id], enabled);
+          messageApi.success(statusMessage);
+        } catch (error) {
+          messageApi.error((error as Error).message);
+        }
+      }} /> },
+    { title: 'Operator', dataIndex: 'operator' },
+    { title: 'Operation Time', dataIndex: 'operationTime', width: 175 },
   ];
-  const columns: TableProps<InstitutionOperation>['columns'] = posOnly ? [
-    { title: 'Service Channel', dataIndex: 'serviceChannel', width: 280 }, { title: 'Country', dataIndex: 'country' },
-    { title: 'Acquirer', render: (_, row) => parsePosInstitution(row).acquirer },
-    { title: 'PTSP', render: (_, row) => parsePosInstitution(row).ptsp },
-    { title: 'Processor', render: (_, row) => parsePosInstitution(row).processor },
-    { title: 'Issuer Bank', render: (_, row) => parsePosInstitution(row).issuerBank },
-    { title: 'Card Scheme', render: (_, row) => parsePosInstitution(row).cardScheme },
-    ...commonColumns,
-  ] : [
-    { title: 'Service Channel', dataIndex: 'serviceChannel', width: 260 }, { title: 'Business Type', dataIndex: 'businessType' }, { title: 'Country', dataIndex: 'country' },
-    { title: 'Institution Code', dataIndex: 'institutionCode' }, { title: 'Institution Name', dataIndex: 'institutionName' },
-    ...commonColumns, { title: 'Operator', dataIndex: 'operator' }, { title: 'Operation Time', dataIndex: 'operationTime' },
-  ];
-  const serviceFilter = <Form.Item label="Service" name="service"><Input allowClear /></Form.Item>;
-  const countryFilter = <Form.Item label="Country" name="country"><Select allowClear showSearch options={countryOptions} onChange={() => form.setFieldValue('institutionName', undefined)} /></Form.Item>;
 
   return <div className="operation-config-page">
     {messageContext}
     <div className="availability-monitoring-heading asset-route-heading">
-      <Breadcrumb items={[{ title: 'Operation Config' }, { title }]} />
-      <h1>{title}</h1>
+      <Breadcrumb items={[{ title: 'Operation Config' }, { title: 'Service Channel Institution' }]} />
+      <div className="routing-page-heading-row"><h1>Service Channel Institution</h1><Tag color="green">{scope.country} - {scope.tenant} - {scope.environment}</Tag></div>
     </div>
     <div className="availability-monitoring-content">
-      <Form form={form} initialValues={defaults} onFinish={setQuery} className="availability-monitoring-filter-card">
-        <div className={posOnly ? 'service-channel-operation-filter-grid' : 'asset-route-filter-grid'}>
-          <Form.Item label="Service Channel" name="serviceChannel"><Input /></Form.Item>
-          {posOnly ? <>{serviceFilter}{countryFilter}</> : <>
-            <Form.Item label="Business Type" name="businessType"><Select allowClear showSearch options={businessTypeOptions} /></Form.Item>
-            {countryFilter}{serviceFilter}
-            <Form.Item label="Institution Name" name="institutionName"><Select allowClear showSearch options={options(institutionNames)} /></Form.Item>
+      <RoutingQueryForm form={form} onQuery={values => setQuery({ ...values, country: scope.country })} requiredFields={['businessType', 'service']} onReset={() => setQuery(undefined)}>
+        <div className="asset-route-filter-grid">
+          <RoutingServiceFields required onBusinessTypeChange={changeBusinessType} onServiceChange={() => setQuery(undefined)} />
+          {businessType && <>
+            <Form.Item label="Service Channel" name="serviceChannel" preserve={false}><Input allowClear /></Form.Item>
+            {businessType !== 'POS' && <Form.Item label="Institution Name" name="institutionName" preserve={false}>
+              <Select allowClear showSearch options={institutionNames} />
+            </Form.Item>}
           </>}
-          <Space className="route-event-filter-actions asset-route-filter-actions"><Button onClick={() => { form.resetFields(); setQuery(defaults); }}>Reset</Button><Button type="primary" htmlType="submit">Query</Button></Space>
         </div>
-      </Form>
-      <section className="availability-monitoring-table-card">
-        <div className="service-channel-institution-actions"><Button type="primary" onClick={() => { bulkForm.resetFields(); setBulkOpen(true); }}>Bulk</Button></div>
-        <Table<InstitutionOperation> className="service-channel-operation-table" rowKey="id" dataSource={rows} scroll={{ x: 1250 }} pagination={{ defaultPageSize: 10, showSizeChanger: true, showQuickJumper: true, showTotal: (total) => `Total ${total} items` }} columns={columns} />
-      </section>
+      </RoutingQueryForm>
+      {query && <section className="availability-monitoring-table-card">
+        <div className="service-channel-institution-actions">
+          <Button type="primary" onClick={() => { bulkForm.resetFields(); setBulkOpen(true); }}>Bulk</Button>
+        </div>
+        <Table<InstitutionOperation> className="service-channel-operation-table" rowKey="id" dataSource={rows}
+          scroll={{ x: pos ? 1680 : 1250 }} pagination={{ defaultPageSize: 10, showSizeChanger: true, showQuickJumper: true, showTotal: total => `Total ${total} items` }}
+          columns={columns} />
+      </section>}
     </div>
-    <Modal title="Bulk Operation" open={bulkOpen} forceRender onCancel={() => setBulkOpen(false)} onOk={() => bulkForm.submit()} width={520}>
-      <Form form={bulkForm} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }} onFinish={saveBulk} className="service-channel-operation-dialog">
-        {posOnly ? <>
-          <Form.Item label="Issuer Bank" name="issuerBank" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
-          <Form.Item label="Card Scheme" name="cardScheme" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
-        </> : <Form.Item label="Institution Name" name="institutionName" rules={[{ required: true }]}>
-          <Select allowClear showSearch options={options(records.filter((row) => row.businessType !== 'POS').map((row) => row.institutionName))} />
+    <Modal title="Bulk Operation" open={bulkOpen} forceRender onCancel={() => setBulkOpen(false)}
+      onOk={() => bulkForm.submit()} okButtonProps={{ disabled: !bulkValues?.status || !changes.length || reviewing }} width={600}>
+      <RoutingQueryContext query={query && { ...query, tenant: scope.tenant, environment: scope.environment }} />
+      <Form form={bulkForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} onFinish={saveBulk} className="service-channel-operation-dialog">
+        {pos ? <>
+          <Form.Item label="Issuer Bank" name="issuerBank" rules={[{ required: true, whitespace: true }]} preserve={false}>
+            <Input placeholder="Bank code or name" />
+          </Form.Item>
+          <Form.Item label="Card Scheme" name="cardScheme" rules={[{ required: true, whitespace: true }]} preserve={false}><Input /></Form.Item>
+        </> : <Form.Item label="Institution Name" name="institutionName" rules={[{ required: true }]} preserve={false}>
+          <Select allowClear showSearch options={options(records.filter(row => row.businessType === query?.businessType && row.service === query?.service).map(row => row.institutionName))} />
         </Form.Item>}
-        <Form.Item label="Country" name="country"><Select allowClear showSearch options={countryOptions} /></Form.Item>
-        {!posOnly && <Form.Item label="Business Type" name="businessType"><Select allowClear showSearch options={businessTypeOptions.filter((option) => option.value !== 'POS')} /></Form.Item>}
-        <Form.Item label="Service" name="service"><Input /></Form.Item>
-        <Form.Item label="Status" name="status" rules={[{ required: true }]}><Select options={options(['ON', 'OFF'])} /></Form.Item>
+        <Form.Item label="Status" name="status" rules={[{ required: true }]}><Select options={statusOptions} /></Form.Item>
       </Form>
+      <div className="institution-bulk-preview">
+        <div className="institution-bulk-scope">Bulk applies to all matching Service Channels in this query context.</div>
+        <div>Matching records: <strong>{matching.length}</strong></div>
+        {bulkValues?.status && <div>Status changes: <strong>{changes.length}</strong></div>}
+        <div>Affected Service Channels: <strong>{new Set(changes.map(row => JSON.stringify([row.serviceChannel, row.party]))).size}</strong></div>
+        {reviewing && <div className="institution-bulk-warning">Some matching records are under review.</div>}
+      </div>
     </Modal>
   </div>;
 }

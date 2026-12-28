@@ -44,6 +44,19 @@ const action = (key: string, name: string, operateTime: string, operator: string
 });
 
 export const initialServiceRecords: Record<string, ServiceRecord[]> = {
+  BANK_ACCOUNT_CREDIT: [
+    {
+      key: 'service_bank_account_transfer', name: 'TRANSFER',
+      actions: [action('bank_transfer_transaction', 'TRANSACTION', '—', 'Demo')],
+      capabilityReferences: [{ ability: 'TRANSFER_INTER' }, { ability: 'TRANSFER_INTRA' }],
+    },
+    {
+      key: 'service_bank_account_customer_validation', name: 'CUSTOMER_VALIDATION',
+      actions: [action('bank_customer_validation_query', 'QUERY', '—', 'Demo')],
+      capabilityReferences: [{ ability: 'CUSTOMER_VALIDATION_INTER' }, { ability: 'CUSTOMER_VALIDATION_INTRA' }],
+    },
+  ],
+  POS: [{ key: 'service_pos_purchase', name: 'PURCHASE', actions: [action('pos_purchase_transaction', 'TRANSACTION', '—', 'Demo')], capabilityReferences: [{ ability: 'PURCHASE' }] }],
   TEST: [
     {
       key: 'service_test_category_1', name: 'CATEGORY_1_SERVICE', category: 'category1',

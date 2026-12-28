@@ -1,3 +1,5 @@
+import RoutingHeading from './RoutingHeading';
+import type { OperationScope } from './operationScope';
 import { useMemo, useState } from 'react';
 import {
   Alert,
@@ -28,14 +30,15 @@ import {
   PlusOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import {
   BRANCH_CODE_PATTERN,
   CODE_MAX_LENGTH,
   CODE_PATTERN,
   DESCRIPTION_MAX_LENGTH,
   getAppliedScenarioConfig,
-  getScenarioDefinition,
+  type ScenarioDefinition,
+  getScenarioDefinitions,
   getScenarioEnabled,
   isScenarioConfigComplete,
   saveAppliedScenarioConfig,
@@ -206,13 +209,19 @@ const parsePreviewContext = (context?: string) => {
 };
 
 export default function MonitoringScenarioConfigPage() {
+  const scope = useOutletContext<OperationScope>();
+  const { scenarioCode } = useParams();
+  const scenario = getScenarioDefinitions(scope).find(row => row.scenarioCode === scenarioCode);
+  if (!scenario) return <Navigate to="/operation-config/monitoring-scenarios" replace />;
+  return <ScenarioConfig key={scenario.key} scenario={scenario} />;
+}
+
+function ScenarioConfig({ scenario }: { scenario: ScenarioDefinition }) {
   const navigate = useNavigate();
-  const { scenarioCode: routeScenarioCode = '' } = useParams();
-  const scenario = useMemo(() => getScenarioDefinition(routeScenarioCode), [routeScenarioCode]);
   const scenarioCode = scenario.scenarioCode;
   const scenarioDescription = scenario.description;
-  const initialConfig = useMemo(() => getAppliedScenarioConfig(scenarioCode), [scenarioCode]);
-  const editingLocked = useMemo(() => getScenarioEnabled(scenarioCode), [scenarioCode]);
+  const initialConfig = useMemo(() => getAppliedScenarioConfig(scenario.key), [scenario.key]);
+  const editingLocked = useMemo(() => getScenarioEnabled(scenario.key), [scenario.key]);
   const [metricSources, setMetricSources] = useState(initialConfig.metricSources);
   const [evaluationMode, setEvaluationMode] = useState<EvaluationMode | null>(initialConfig.evaluationMode);
   const [matchGroups, setMatchGroups] = useState(initialConfig.matchGroups);
@@ -336,7 +345,7 @@ export default function MonitoringScenarioConfigPage() {
   };
 
   const save = () => {
-    saveAppliedScenarioConfig(scenarioCode, draftConfig);
+    saveAppliedScenarioConfig(scenario.key, draftConfig);
     message.success('Scenario configuration saved');
     leaveConfigPage();
   };
@@ -379,7 +388,7 @@ export default function MonitoringScenarioConfigPage() {
           <div className="monitoring-config-title-row">
             <Button type="text" icon={<ArrowLeftOutlined />} onClick={cancel} />
             <div>
-              <h1>Configure processing flow</h1>
+              <RoutingHeading>Configure processing flow</RoutingHeading>
               <p><code>{scenarioCode}</code> · {scenarioDescription}</p>
             </div>
           </div>

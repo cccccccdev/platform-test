@@ -108,6 +108,8 @@
 .basic-country-table .ant-table { color: #303030; font-size: 13px; }
 .basic-country-table .ant-table-thead > tr > th { height: 64px; padding: 16px; background: #fafafa; color: #262626; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .basic-country-table .ant-table-tbody > tr > td { height: 64px; padding: 16px; color: #303030; font-size: 13px; white-space: nowrap; }
+.cloud-info-key { display: inline-block; padding: 3px 10px; border: 1px solid #e8e8e8; border-radius: 4px; background: #fafafa; }
+.cloud-info-target { color: var(--legacy-purple); font-weight: 500; }
 .basic-country-table .ant-pagination { margin: 16px 16px 16px 0; }
 .basic-country-table .ant-pagination-total-text { margin-inline-end: 10px; }
 .create-country-modal .ant-modal-header { margin-bottom: 32px; }
@@ -1453,3 +1455,29 @@
 
 .announcement-version-hint { padding: 6px 12px; border-radius: 6px; color: #6f6875; background: #faf9fb; font-size: 12px; line-height: 1.7; }
 .announcement-version-hint code { padding: 1px 5px; border-radius: 3px; color: #6f00c7; background: #f3edf8; font-size: 11px; }
+
+/* Service Channel detail follows the existing Channel Info context and table layout. */
+.channel-info-breadcrumb-link { height: auto; padding: 0; font-size: inherit; color: inherit; }
+.channel-info-detail-back { flex: 0 0 auto; width: 32px; height: 32px; color: #595959; }
+.service-channel-list, .service-channel-detail { padding: 24px; min-height: 360px; }
+.service-channel-detail .ant-btn-primary { background: var(--legacy-purple); box-shadow: none; }
+.service-channel-detail .ant-btn-link, .service-channel-support-modal .ant-btn-link:not(.ant-btn-dangerous) { color: var(--legacy-purple); }
+.service-channel-list-actions { margin-bottom: 16px; }
+.service-channel-detail-context, .service-channel-support-context, .routing-query-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; min-height: 24px; }
+.service-channel-detail-context > span, .service-channel-support-context > span, .routing-query-context > span { min-width: 0; overflow-wrap: anywhere; }
+.service-channel-detail-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 24px 0 14px; }
+.service-channel-detail-toolbar h2 { margin: 0; color: #262626; font-size: 16px; font-weight: 600; }
+.service-channel-service-groups .ant-collapse-header { background: #f5f5f5; font-weight: 500; }
+.service-channel-service-groups .ant-collapse-body { padding: 0; }
+.service-channel-standard-table .ant-table { font-size: 13px; }
+.service-channel-standard-table .ant-table-thead > tr > th { background: #fafafa; white-space: nowrap; font-weight: 500; }
+.service-channel-standard-table .ant-table-tbody > tr > td { padding: 12px 16px; }
+.service-channel-standard-table .ant-btn-link { padding-inline: 4px; }
+.service-channel-support-context { margin-bottom: 16px; }
+.service-channel-support-filter { margin-bottom: 16px; }
+.service-channel-support-footer { display: flex; align-items: center; justify-content: space-between; color: #737373; }
+@media (max-width: 900px) {
+  .service-channel-list, .service-channel-detail { padding: 16px; }
+}
+.service-channel-sync-description { margin: 0 0 16px; color: #595959; font-size: 13px; }
+.service-channel-support-hint { margin: 0 0 12px; font-size: 13px; color: #737373; }

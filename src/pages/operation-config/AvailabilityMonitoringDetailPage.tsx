@@ -1,3 +1,7 @@
+import { useServiceChannelRecords } from './useServiceChannelRecords';
+import type { RoutingScope } from '../basic-info/routingCloudStore';
+import RoutingHeading from './RoutingHeading';
+import { inOperationScope } from './operationScope';
 import { useMemo, useState } from 'react';
 import {
   Alert,
@@ -15,11 +19,9 @@ import {
   Tag,
   message,
 } from 'antd';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useBasicInfoReferenceStore } from '../basic-info/basicInfoReferenceStore';
+import { useOutletContext, useNavigate, useParams } from 'react-router-dom';
 import { useBusinessTypeStore } from '../basic-info/businessTypeReferenceData';
 import { useInstitutionReferenceStore } from '../basic-info/institutionReferenceData';
-import { getTenantOptionsByCountry } from '../basic-info/partyTenantReferenceData';
 import {
   type AmountOperator,
   type AvailabilityDetectType,
@@ -32,8 +34,6 @@ import {
 } from './availabilityMonitoringDemo';
 
 interface BasicInfoDraft {
-  country?: string;
-  tenant?: string;
   businessType?: string;
   service: string;
   serviceChannel?: string;
@@ -133,24 +133,21 @@ export default function AvailabilityMonitoringDetailPage() {
   const { recordId } = useParams();
   const numericRecordId = recordId ? Number(recordId) : undefined;
   const isModify = Number.isFinite(numericRecordId);
-  const records = useAvailabilityMonitoringStore((state) => state.records);
+  const scope = useOutletContext<RoutingScope>();
+  const allRecords = useAvailabilityMonitoringStore((state) => state.records);
+  const records = useMemo(() => allRecords.filter(row => inOperationScope(row, scope)), [allRecords, scope]);
   const addRecord = useAvailabilityMonitoringStore((state) => state.addRecord);
   const updateRecord = useAvailabilityMonitoringStore((state) => state.updateRecord);
   const sourceRecord = isModify ? records.find(({ id }) => id === numericRecordId) : undefined;
-  const countries = useBasicInfoReferenceStore((state) => state.countries);
   const businessTypes = useBusinessTypeStore((state) => state.records);
   const institutions = useInstitutionReferenceStore((state) => state.records);
 
   const [basicInfo, setBasicInfo] = useState<BasicInfoDraft>(() => sourceRecord ? {
-    country: sourceRecord.country,
-    tenant: sourceRecord.tenant,
     businessType: sourceRecord.businessType,
     service: sourceRecord.service,
     serviceChannel: sourceRecord.serviceChannel,
     priority: sourceRecord.priority,
   } : {
-    country: 'NG',
-    tenant: 'PALMPAY',
     service: '',
   });
   const [rules, setRules] = useState<AvailabilityMonitoringRule[]>(() => sourceRecord
@@ -166,31 +163,28 @@ export default function AvailabilityMonitoringDetailPage() {
   const [configurationRows, setConfigurationRows] = useState<InternalTrafficConfiguration[]>([]);
   const [configurationDraft, setConfigurationDraft] = useState<InternalConfigurationDraft>(emptyInternalDraft);
 
-  const countryOptions = countries.map(({ code }) => ({ value: code, label: code }));
-  const tenantOptions = basicInfo.country ? getTenantOptionsByCountry(basicInfo.country) : [];
   const businessTypeOptions = businessTypes.map(({ businessType }) => ({ value: businessType, label: businessType }));
   const serviceChannelEnabled = Boolean(
-    basicInfo.country && basicInfo.tenant && basicInfo.businessType && basicInfo.service.trim(),
+    basicInfo.businessType && basicInfo.service.trim(),
   );
+  const channels = useServiceChannelRecords(scope.environment, scope.country, scope);
   const serviceChannelOptions = useMemo(() => {
     if (!serviceChannelEnabled) return [];
-    return records
-      .filter((record) => record.country === basicInfo.country
-        && record.tenant === basicInfo.tenant
-        && record.businessType === basicInfo.businessType
+    return [...records, ...channels]
+      .filter((record) => record.businessType === basicInfo.businessType
         && record.service.toLowerCase() === basicInfo.service.trim().toLowerCase())
       .map(({ serviceChannel }) => serviceChannel)
       .filter((value, index, values) => values.indexOf(value) === index)
       .map((value) => ({ value, label: value }));
-  }, [basicInfo.businessType, basicInfo.country, basicInfo.service, basicInfo.tenant, records, serviceChannelEnabled]);
+  }, [basicInfo.businessType, basicInfo.service, channels, records, serviceChannelEnabled]);
   const informationValidationRequired = basicInfo.businessType === 'BANK_ACCOUNT_CREDIT'
     && basicInfo.service.trim().toUpperCase() === 'TRANSFER';
   const institutionOptions = useMemo(() => [
     { value: 'all', label: 'all' },
     ...institutions
-      .filter(({ country }) => country === basicInfo.country)
+      .filter(({ country }) => country === scope.country)
       .map(({ code, name }) => ({ value: code, label: name })),
-  ], [basicInfo.country, institutions]);
+  ], [scope.country, institutions]);
 
   const patchBasicInfo = (patch: Partial<BasicInfoDraft>, clearServiceChannel = false) => {
     setBasicInfo((current) => ({
@@ -310,7 +304,7 @@ export default function AvailabilityMonitoringDetailPage() {
   };
 
   const save = () => {
-    if (!basicInfo.country || !basicInfo.tenant || !basicInfo.businessType
+    if (!basicInfo.businessType
       || !basicInfo.service.trim() || !basicInfo.serviceChannel || basicInfo.priority === undefined) {
       message.error('Please complete all Basic Info fields.');
       return;
@@ -320,8 +314,6 @@ export default function AvailabilityMonitoringDetailPage() {
       return;
     }
     const duplicate = records.some((record) => record.id !== numericRecordId
-      && record.country === basicInfo.country
-      && record.tenant === basicInfo.tenant
       && record.businessType === basicInfo.businessType
       && record.service === basicInfo.service.trim()
       && record.serviceChannel === basicInfo.serviceChannel);
@@ -330,8 +322,8 @@ export default function AvailabilityMonitoringDetailPage() {
       return;
     }
     const payload: AvailabilityMonitoringUpdate = {
-      country: basicInfo.country,
-      tenant: basicInfo.tenant,
+      country: scope.country,
+      tenant: scope.tenant,
       businessType: basicInfo.businessType,
       service: basicInfo.service.trim(),
       serviceChannel: basicInfo.serviceChannel,
@@ -340,15 +332,15 @@ export default function AvailabilityMonitoringDetailPage() {
     };
 
     if (sourceRecord) updateRecord(sourceRecord.id, payload);
-    else addRecord(payload);
-    message.success('Availability monitoring saved.');
+    else addRecord({ ...payload, environment: scope.environment });
+    message.success('Availability Monitoring saved.');
     navigate('/operation-config/availability-monitoring');
   };
 
   if (isModify && !sourceRecord) {
     return (
       <div className="availability-monitoring-detail-page availability-monitoring-not-found">
-        <Empty description={`Availability monitoring record ${recordId} was not found.`} />
+        <Empty description={`Availability Monitoring record ${recordId} was not found.`} />
         <Button type="primary" onClick={() => navigate('/operation-config/availability-monitoring')}>Back to list</Button>
       </div>
     );
@@ -359,10 +351,10 @@ export default function AvailabilityMonitoringDetailPage() {
       <div className="availability-monitoring-detail-heading">
         <Breadcrumb items={[
           { title: 'Operation Config' },
-          { title: <button type="button" onClick={() => navigate('/operation-config/availability-monitoring')}>Availability monitoring</button> },
+          { title: <button type="button" onClick={() => navigate('/operation-config/availability-monitoring')}>Availability Monitoring</button> },
           { title: isModify ? 'Modify' : 'Create' },
         ]} />
-        <h1>{isModify ? 'Modify Availability monitoring' : 'Create Availability monitoring'}</h1>
+        <RoutingHeading>{isModify ? 'Modify Availability Monitoring' : 'Create Availability Monitoring'}</RoutingHeading>
       </div>
 
       <fieldset
@@ -373,24 +365,11 @@ export default function AvailabilityMonitoringDetailPage() {
           <div className="availability-monitoring-basic-form">
             <label>
               <span>Country</span>
-              <Select
-                showSearch
-                value={basicInfo.country}
-                options={countryOptions}
-                placeholder="Please select"
-                onChange={(country) => patchBasicInfo({ country, tenant: undefined }, true)}
-              />
+              <Input disabled value={scope.country} />
             </label>
             <label>
               <span>Tenant</span>
-              <Select
-                showSearch
-                value={basicInfo.tenant}
-                options={tenantOptions}
-                disabled={!basicInfo.country}
-                placeholder="Please select"
-                onChange={(tenant) => patchBasicInfo({ tenant }, true)}
-              />
+              <Input disabled value={scope.tenant} />
             </label>
             <label>
               <span>Business Type</span>

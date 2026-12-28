@@ -412,9 +412,13 @@ export default function ChannelInfoPage() {
   const navigate = useNavigate();
   const [pageKey, setPageKey] = useState<PageKey>(() => pageKeyFromPath(location.pathname));
   const [channelMenuOpen, setChannelMenuOpen] = useState(true);
-  const [cloud, setCloud] = useState<string>();
-  const [env, setEnv] = useState<string>();
-  const [applied, setApplied] = useState<{ cloud: string; env: string } | null>(null);
+  const initialQuery = new URLSearchParams(location.search);
+  const demoCloud = initialQuery.get('cloud') || 'ALIYUN';
+  const demoEnv = initialQuery.get('env') || 'DAILY';
+  const initialScope = channelCode === 'ROUTING_DEMO' && ['ALIYUN','ONELOOP_INFRA'].includes(demoCloud) && ['DAILY','PROD'].includes(demoEnv) ? { cloud:demoCloud,env:demoEnv } : null;
+  const [cloud, setCloud] = useState<string | undefined>(initialScope?.cloud);
+  const [env, setEnv] = useState<string | undefined>(initialScope?.env);
+  const [applied, setApplied] = useState<{ cloud: string; env: string } | null>(initialScope);
   const [externalRecords, setExternalRecords] = useState<ExternalRecord[]>(() => externalRecordsForChannel(channelCode));
   const [internalRecords, setInternalRecords] = useState<InternalRecord[]>(initialInternalRecords);
   const [eventOperations, setEventOperations] = useState<EventOperation[]>(initialEventOperations);
@@ -1829,7 +1833,7 @@ export default function ChannelInfoPage() {
     ? 'Event'
     : detailView?.type === 'approval'
       ? 'Approval Detail'
-    : isCapabilityFeatures ? 'Features' : isCapability ? 'Capability' : isParty ? channelInfoPartyTitle(location.pathname) : isExternal ? 'External->Internal' : isInternal ? 'Internal->External' : isInstitution ? 'Institution' : isChain ? 'Chain' : isAssetRoute ? 'Asset Route' : isRequery ? 'Requery Strategy' : isRuntimeRouteMatching ? 'Route Matching' : isServiceChannel && serviceChannelDetailCode ? 'Service Channel Capability' : isServiceChannel ? 'Service Channel' : 'Flow Groups';
+    : isCapabilityFeatures ? 'Features' : isCapability ? 'Capability' : isParty ? channelInfoPartyTitle(location.pathname) : isExternal ? 'External->Internal' : isInternal ? 'Internal->External' : isInstitution ? 'Institution' : isChain ? 'Chain' : isAssetRoute ? 'Asset Route' : isRequery ? 'Requery Strategy' : isRuntimeRouteMatching ? 'Route Matching' : isServiceChannel && serviceChannelDetailCode ? 'Service Channel Details' : isServiceChannel ? 'Service Channel' : 'Flow Groups';
 
   const handleRuntimeBack = () => {
     if (runtimeDetailView?.kind === 'flow-canvas') {
@@ -1923,8 +1927,9 @@ export default function ChannelInfoPage() {
           <UserProfile />
         </div>
         <Content style={{ padding: 24 }}>
-          <Breadcrumb items={[{ title: channelCode }, ...(runtimeDetailView ? [{ title: 'Runtime Control' }, { title: runtimeDetailView.kind === 'route-matching' ? 'Route Matching' : 'Flow Groups' }, { title }] : isCapabilityFeatures ? [{ title: 'Capability' }, { title: 'Features' }] : isCapability ? [{ title: 'Capability' }] : isParty ? [{ title: 'Party' }, ...(title !== 'Party' ? [{ title }] : [])] : isInstitution ? [{ title: 'Institution' }] : isChain ? [{ title: 'Chain' }] : isAssetRoute ? [{ title: 'Asset Route' }] : isRequery ? [{ title: 'Requery Strategy' }] : isServiceChannel ? [{ title: 'Service Channel' }] : isRuntimeRouteMatching || isRuntimeFlowGroups ? [{ title: 'Runtime Control' }, { title }] : [{ title: 'Response Code' }, { title: detailView ? 'External->Internal' : title }, ...(detailView ? [{ title }] : [])])]} style={{ marginBottom: 12 }} />
+          <Breadcrumb items={[{ title: channelCode }, ...(runtimeDetailView ? [{ title: 'Runtime Control' }, { title: runtimeDetailView.kind === 'route-matching' ? 'Route Matching' : 'Flow Groups' }, { title }] : isCapabilityFeatures ? [{ title: 'Capability' }, { title: 'Features' }] : isCapability ? [{ title: 'Capability' }] : isParty ? [{ title: 'Party' }, ...(title !== 'Party' ? [{ title }] : [])] : isInstitution ? [{ title: 'Institution' }] : isChain ? [{ title: 'Chain' }] : isAssetRoute ? [{ title: 'Asset Route' }] : isRequery ? [{ title: 'Requery Strategy' }] : isServiceChannel ? [{ title: serviceChannelDetailCode ? <Button type="link" className="channel-info-breadcrumb-link" onClick={() => setServiceChannelDetailCode(null)}>Service Channel</Button> : 'Service Channel' }, ...(serviceChannelDetailCode ? [{title: 'Details'}] : [])] : isRuntimeRouteMatching || isRuntimeFlowGroups ? [{ title: 'Runtime Control' }, { title }] : [{ title: 'Response Code' }, { title: detailView ? 'External->Internal' : title }, ...(detailView ? [{ title }] : [])])]} style={{ marginBottom: 12 }} />
           <Space align="center" style={{ marginBottom: 18 }}>
+            {isServiceChannel && serviceChannelDetailCode && <Button type="text" icon={<ArrowLeftOutlined />} aria-label="Back to Service Channel list" className="channel-info-detail-back" onClick={() => setServiceChannelDetailCode(null)} />}
             <Typography.Title level={3} style={{ margin: 0 }}>{title}</Typography.Title>
             {applied && <Tag color="green" style={{ fontSize: 14, padding: '4px 10px' }}>{applied.cloud} - {applied.env}</Tag>}
           </Space>

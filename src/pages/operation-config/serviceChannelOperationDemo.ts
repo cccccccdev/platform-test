@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type OperationEnvironment = 'PROD' | 'PRE' | 'DAILY';
+export type OperationEnvironment = 'PROD' | 'PRE' | 'UAT' | 'DAILY';
+export type AvailablePeriod = { fromDay: string; toDay: string; fromTime: string; toTime: string };
 export type OperationalAttributes = {
+  availablePeriods?: AvailablePeriod[];
   transactionAmountMin?: string;
   transactionAmountMax?: string;
   currency?: string;
@@ -31,6 +33,8 @@ export type ServiceChannelOperation = {
   country: string;
   businessType: string;
   service: string;
+  ability?: string;
+  cloud?: string;
   party: string;
   priority?: number;
   weight?: number;
@@ -42,7 +46,7 @@ export type ServiceChannelOperation = {
 };
 export type OperationFilters = Partial<Pick<ServiceChannelOperation, 'serviceChannel' | 'country' | 'businessType' | 'service'>>;
 type OperationChange = { type: 'Config'; priority: number; weight: number } | { type: 'Route Status'; routeEnabled: boolean } | { type: 'Modify'; attributes: OperationalAttributes };
-type OperationRow = ServiceChannelOperation & { pending?: OperationChange };
+export type OperationRow = ServiceChannelOperation & { pending?: OperationChange };
 
 export const defaultOperationFilters = { country: 'NG', businessType: 'BANK_ACCOUNT_CREDIT', service: 'TRANSFER' };
 
@@ -66,8 +70,27 @@ const snapshot: ServiceChannelOperation[] = [
   { serviceChannel: 'ONELOOP_FX', party: 'PALMPAYHK', priority: 25, weight: 1, routeEnabled: true, operator: 'Kitty', operationTime: '2026-03-18 12:24:53' },
 ].map((row) => ({ ...defaultOperationFilters, ...row }));
 
+const demoOperationalRows: ServiceChannelOperation[] = [
+  { serviceChannel:'DEMO_TRANSFER_PRIMARY', party:'PALMPAY',country:'NG',businessType:'BANK_ACCOUNT_CREDIT',service:'TRANSFER',ability:'TRANSFER_INTER',cloud:'ALIYUN',priority:10,weight:1,routeEnabled:true,attributes:nibssAttributes,operator:'Demo',operationTime:'2026-12-23 10:00:00' },
+  { serviceChannel:'DEMO_PAYOUT_PRIMARY',party:'ONELOOP',country:'GSA',businessType:'STABLECOIN',service:'PAY_OUT',ability:'PAY_OUT',cloud:'ONELOOP_INFRA',priority:10,weight:1,routeEnabled:true,operator:'Demo',operationTime:'2026-12-23 10:00:00' },
+  { serviceChannel:'RoutingDemo#STANBIC#FIDESIC#Switch_Auto',party:'PALMPAY',country:'NG',businessType:'POS',service:'PURCHASE',ability:'PURCHASE',cloud:'ALIYUN',priority:10,weight:1,routeEnabled:true,operator:'Demo',operationTime:'2026-12-23 10:00:00' },
+];
+
+const posSample: OperationalAttributes = {
+  settlementCycle: 'T1', reconciliationCycle: 'D1', reconciliationFrequency: '1',
+  reconciliationMethod: 'Manual Reconciliation', maximumBalance: '100000000000000000', minimumBalance: '0',
+  transactionAmountMin: '1000', transactionAmountMax: '999900', currency: 'NG',
+  dailyAmountLimit: '1000000000000000', dailyCountMin: '0', dailyCountMax: '10000000',
+  monthlyAmountLimit: '1000000000000000', monthlyCountMin: '0', monthlyCountMax: '10000000', tpx: '3000',
+  availablePeriods: [{ fromDay: 'Monday', toDay: 'Sunday', fromTime: '00:00:00', toTime: '23:59:59' }],
+};
+
+export function attributesFor(row: ServiceChannelOperation) {
+  return row.attributes ?? (row.businessType === 'POS' ? posSample : undefined);
+}
+
 export function operationRowKey(row: ServiceChannelOperation) {
-  return JSON.stringify([row.country, row.businessType, row.service, row.serviceChannel, row.party]);
+  return JSON.stringify([row.country, row.businessType, row.service, row.serviceChannel, row.party, row.ability, row.cloud]);
 }
 
 export function queryServiceChannelOperations(rows: OperationRow[], filters: OperationFilters) {
@@ -87,28 +110,48 @@ export const serviceChannelOperationStorageKey = 'route-service-channel-operatio
 
 export const useServiceChannelOperations = create<{
   rowsByEnvironment: Record<OperationEnvironment, OperationRow[]>;
-  submit: (environment: OperationEnvironment, key: string, change: OperationChange) => void;
+  addServiceChannelRows: (rows: Array<ServiceChannelOperation & { environment: OperationEnvironment }>) => void;
+  submit: (environment: OperationEnvironment, key: string | string[], change: OperationChange) => void;
 }>()(persist((set, get) => ({
-  rowsByEnvironment: { PROD: snapshot, PRE: snapshot, DAILY: snapshot },
+  rowsByEnvironment: { PROD: [...snapshot,...demoOperationalRows], PRE: snapshot, UAT: snapshot, DAILY: [...snapshot,...demoOperationalRows] },
+  addServiceChannelRows: rows => {
+    const current = get().rowsByEnvironment;
+    let next = current;
+    for (const { environment, ...row } of rows) {
+      const existing = next[environment] ?? [];
+      if (existing.some(item => operationRowKey(item) === operationRowKey(row))) continue;
+      next = { ...next, [environment]: [...existing, row] };
+    }
+    // The persist middleware writes even when a setter returns the original state.
+    if (next !== current) set({ rowsByEnvironment: next });
+  },
   submit: (environment, key, change) => {
-    const rows = get().rowsByEnvironment[environment];
-    const row = rows.find((item) => operationRowKey(item) === key);
-    if (!row) throw new Error('Service Channel was not found.');
-    if (row.pending) throw new Error('This configuration is under review.');
+    const rows = get().rowsByEnvironment[environment] ?? [];
+    const keys = new Set(Array.isArray(key) ? key : [key]);
+    if (keys.size > 1 && change.type !== 'Modify') throw new Error('Only operational attributes can be changed as a group.');
+    const members = rows.filter(item => keys.has(operationRowKey(item)));
+    if (!members.length || members.length !== keys.size) throw new Error('Service Channel was not found.');
+    if (members.some(item => item.pending)) throw new Error('This configuration is under review.');
+    const row = members[0];
     if (change.type === 'Route Status' && change.routeEnabled && (row.priority == null || row.weight == null)) {
       throw new Error('Please configure Priority and Weight first.');
     }
-    const update = change.type === 'Config'
-      ? { priority: roundToTwo(change.priority), weight: roundToTwo(change.weight) }
-      : change.type === 'Modify' ? { attributes: change.attributes } : { routeEnabled: change.routeEnabled };
-    const next = environment === 'PROD'
-      ? { ...row, pending: change }
-      : { ...row, ...update, operationTime: new Date().toISOString().slice(0, 19).replace('T', ' ') };
-    set((state) => ({ rowsByEnvironment: { ...state.rowsByEnvironment,
-      [environment]: rows.map((item) => operationRowKey(item) === key ? next : item),
-    } }));
+    const operationTime = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const updated = rows.map(item => {
+      if (!keys.has(operationRowKey(item))) return item;
+      // The acquirer form owns only two sections. Keep each member's other attributes.
+      const next = change.type === 'Modify'
+        ? { ...change, attributes: { ...item.attributes, ...change.attributes } }
+        : change;
+      if (environment === 'PROD') return { ...item, pending: next };
+      const update = next.type === 'Config'
+        ? { priority: roundToTwo(next.priority), weight: roundToTwo(next.weight) }
+        : next.type === 'Modify' ? { attributes: next.attributes } : { routeEnabled: next.routeEnabled };
+      return { ...item, ...update, operationTime };
+    });
+    set({ rowsByEnvironment: { ...get().rowsByEnvironment, [environment]: updated } });
   },
-}), { name: serviceChannelOperationStorageKey }));
+}), { name: serviceChannelOperationStorageKey, version:1, migrate:persisted=>{const old=persisted as {rowsByEnvironment?:Record<OperationEnvironment,OperationRow[]>}; const rows=old.rowsByEnvironment??{PROD:snapshot,PRE:snapshot,UAT:snapshot,DAILY:snapshot}; return {...old,rowsByEnvironment:{...rows,PROD:[...(rows.PROD??[]),...demoOperationalRows.filter(row=>!rows.PROD?.some(r=>operationRowKey(r)===operationRowKey(row)))],DAILY:[...(rows.DAILY??[]),...demoOperationalRows.filter(row=>!rows.DAILY?.some(r=>operationRowKey(r)===operationRowKey(row)))]}};} }));
 
 // The detail form opens in a new tab. Both tabs must observe the same simulated
 // service response, including approval locks and immediately effective changes.

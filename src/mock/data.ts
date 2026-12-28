@@ -3,6 +3,8 @@
 
 // 渠道列表
 export const mockChannels = [
+  { code: 'ROUTING_DEMO', country: ['NG', 'GSA'], party: ['PALMPAY', 'ONELOOP'], status: 'Active', operator: 'Demo', operationTime: '2026-12-23 10:00:00' },
+  { code: 'NIBSS', country: ['NG'], party: ['PALMPAY'], status: 'Active', operator: 'Demo', operationTime: '2026-12-22 10:00:00' },
   { code: 'COBO', country: ['GSA'], party: ['ONELOOP'], status: 'Active', operator: 'Abe', operationTime: '2026-09-02 10:00:00' },
   { code: 'EVEXIN', country: ['NG'], party: ['FLEXI'], status: 'Active', operator: 'Bailly', operationTime: '2026-07-03 09:52:37' },
   { code: 'GTB_NG', country: ['Nigeria'], party: ['PalmPay NG'], status: 'Active', operator: 'admin', operationTime: '2026-05-20 10:00:00' },
@@ -10,6 +12,19 @@ export const mockChannels = [
   { code: 'PAYSTACK_NG', country: ['Nigeria'], party: ['PalmPay GH'], status: 'Active', operator: 'admin', operationTime: '2026-05-20 12:00:00' },
   { code: 'NPSB_BD', country: ['Bangladesh'], party: ['NPSB Member Institution'], status: 'Active', operator: 'admin', operationTime: '2026-07-15 10:00:00' },
 ]
+
+// Shared demo profile scopes used by Channel Profile and Service Channel support.
+export type RoutingDemoProfileScope = { party:string; businessType:string; countries:string[] };
+export const routingDemoChannelProfiles: Record<string, RoutingDemoProfileScope & { recordId: string; extraScopes?: RoutingDemoProfileScope[] }> = {
+  ROUTING_DEMO: { party:'PALMPAY', businessType:'BANK_ACCOUNT_CREDIT', countries:['NG'], recordId:'IR-000906', extraScopes:[{party:'PALMPAY',businessType:'POS',countries:['NG']},{party:'ONELOOP',businessType:'STABLECOIN',countries:['GSA']}] },
+  COBO: { party: 'ONELOOP', businessType: 'STABLECOIN', countries: ['GSA'], recordId: 'IR-000901' },
+  PAYSTACK_NG: { party: 'PalmPay GH', businessType: 'BANK_ACCOUNT_CREDIT', countries: ['NG'], recordId: 'IR-000904' },
+  NIBSS: { party: 'PALMPAY', businessType: 'POS', countries: ['NG'], recordId: 'IR-000905' },
+};
+export function routingDemoProfileScopes(channelCode:string) {
+  const profile=routingDemoChannelProfiles[channelCode];
+  return profile ? [profile, ...(profile.extraScopes??[])] : [];
+}
 
 // Channel Info > Party > Accounts 的环境级 Mock 数据。
 // Account 在各 Cloud / Env 中分别创建，当前没有跨环境公共配置。
@@ -451,6 +466,7 @@ export const inboundComponents = [
 
 // Ability 枚举（按 BT 过滤）
 export const abilityOptions: Record<string, string[]> = {
+  BANK_ACCOUNT_CREDIT: ['TRANSFER_INTER', 'TRANSFER_INTRA', 'CUSTOMER_VALIDATION_INTER', 'CUSTOMER_VALIDATION_INTRA'],
   COLLECTION: ['CARD_PAY', 'USSD_PAY', 'WALLET_PAY'],
   DISBURSEMENT: ['BANK_TRF'],
   REFUND: ['REFUND_PAY'],
@@ -472,13 +488,17 @@ export const countryOptions = ['Nigeria', 'Ghana', 'Kenya', 'Tanzania', 'Uganda'
 export const partyOptions = ['FLEXI', 'PalmPay NG', 'PalmPay GH', 'PalmPay KE']
 
 // Business Type 枚举
-export const businessTypeOptions = ['COLLECTION', 'DISBURSEMENT', 'REFUND', 'TRANSFER', 'BANK_CARD_DEBIT', 'WALLET_DEBIT', 'SMS', 'KYC', 'FUND_NOTIFICATION', 'STABLECOIN']
+export const businessTypeOptions = ['COLLECTION', 'DISBURSEMENT', 'REFUND', 'TRANSFER', 'BANK_CARD_DEBIT', 'WALLET_DEBIT', 'SMS', 'KYC', 'FUND_NOTIFICATION', 'STABLECOIN', 'BANK_ACCOUNT_CREDIT']
 
 // Action 枚举
 export const actionOptions = ['TRANSACTION', 'QUERY', 'VERIFY', 'CANCEL', 'REVERSAL', 'INBOUND_TRANSACTION', 'INBOUND_QUERY']
 
 // Demo capability-to-action relationship used by linked selectors.
 export const capabilityActionOptions: Record<string, string[]> = {
+  'BANK_ACCOUNT_CREDIT:TRANSFER_INTER': ['TRANSACTION'],
+  'BANK_ACCOUNT_CREDIT:TRANSFER_INTRA': ['TRANSACTION'],
+  'BANK_ACCOUNT_CREDIT:CUSTOMER_VALIDATION_INTER': ['QUERY'],
+  'BANK_ACCOUNT_CREDIT:CUSTOMER_VALIDATION_INTRA': ['QUERY'],
   'COLLECTION:CARD_PAY': ['TRANSACTION', 'QUERY', 'VERIFY', 'INBOUND_TRANSACTION'],
   'COLLECTION:USSD_PAY': ['TRANSACTION', 'QUERY', 'VERIFY'],
   'COLLECTION:WALLET_PAY': ['TRANSACTION', 'QUERY', 'INBOUND_TRANSACTION', 'INBOUND_QUERY'],

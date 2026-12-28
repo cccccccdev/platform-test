@@ -1,3 +1,4 @@
+import { inOperationScope, type OperationScope } from './operationScope';
 export type LogicalOperator = 'AND' | 'OR';
 export type EvaluationMode = 'DIRECT_EVALUATION' | 'STATE_BRANCHING';
 export type StateOperator = 'IS_TRUE' | 'IS_FALSE';
@@ -54,11 +55,9 @@ export type ScenarioConfig = {
   branches: StateBranch[];
 };
 
-export type ScenarioDefinition = {
+export type ScenarioDefinition = OperationScope & {
   key: string;
   scenarioCode: string;
-  country: string;
-  tenant: string;
   description: string;
   operator: string;
   operationTime: string;
@@ -72,6 +71,7 @@ const scenarioDefinitions: ScenarioDefinition[] = [
     key: nibssScenarioCode,
     scenarioCode: nibssScenarioCode,
     country: 'NG',
+    environment: 'PROD',
     tenant: 'PALMPAY',
     description: '识别 NIBSS 出金成功率异常，并在进入异常和恢复时发送通用 MQ 消息',
     operator: 'Abe',
@@ -81,6 +81,7 @@ const scenarioDefinitions: ScenarioDefinition[] = [
     key: hydrogenScenarioCode,
     scenarioCode: hydrogenScenarioCode,
     country: 'NG',
+    environment: 'PROD',
     tenant: 'PALMPAY',
     description: '识别 HYDROGEN 出金成功率异常，发现异常时发送通用 MQ 消息',
     operator: 'Abe',
@@ -273,49 +274,47 @@ let appliedConfigs: Record<string, ScenarioConfig> = {
   [nibssScenarioCode]: cloneConfig(nibssInitialConfig),
   [hydrogenScenarioCode]: cloneConfig(hydrogenInitialConfig),
 };
-let scenarioEnabledByCode: Record<string, boolean> = {
+let scenarioEnabledByKey: Record<string, boolean> = {
   [nibssScenarioCode]: false,
   [hydrogenScenarioCode]: false,
 };
 
-export function getScenarioDefinition(scenarioCode: string) {
-  return scenarioDefinitions.find((scenario) => scenario.scenarioCode === scenarioCode) ?? scenarioDefinitions[0];
+export function getScenarioDefinitions(scope: OperationScope) {
+  return scenarioDefinitions.filter(row => inOperationScope(row, scope));
 }
 
-export function getScenarioDefinitions() {
-  return scenarioDefinitions.map((scenario) => ({ ...scenario }));
-}
-
-export function createScenario(scenarioCode: string, country: string, tenant: string, description: string) {
-  if (scenarioDefinitions.some((scenario) => scenario.scenarioCode === scenarioCode)) return false;
+export function createScenario(scenarioCode: string, scope: OperationScope, description: string) {
+  if (getScenarioDefinitions(scope).some(row => row.scenarioCode === scenarioCode)) return false;
+  const key = JSON.stringify([scope.country, scope.tenant, scope.environment, scenarioCode]);
   const now = new Date();
   const operationTime = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   scenarioDefinitions.push({
-    key: scenarioCode,
+    key,
     scenarioCode,
-    country: country.trim(),
-    tenant: tenant.trim(),
+    country: scope.country,
+    tenant: scope.tenant,
+    environment: scope.environment,
     description: description.trim(),
     operator: 'Abe',
     operationTime,
   });
-  appliedConfigs = { ...appliedConfigs, [scenarioCode]: emptyScenarioConfig() };
-  scenarioEnabledByCode = { ...scenarioEnabledByCode, [scenarioCode]: false };
+  appliedConfigs = { ...appliedConfigs, [key]: emptyScenarioConfig() };
+  scenarioEnabledByKey = { ...scenarioEnabledByKey, [key]: false };
   return true;
 }
 
-export function getAppliedScenarioConfig(scenarioCode: string) {
-  return cloneConfig(appliedConfigs[scenarioCode] ?? nibssInitialConfig);
+export function getAppliedScenarioConfig(key: string) {
+  return cloneConfig(appliedConfigs[key] ?? nibssInitialConfig);
 }
 
-export function saveAppliedScenarioConfig(scenarioCode: string, config: ScenarioConfig) {
-  appliedConfigs = { ...appliedConfigs, [scenarioCode]: cloneConfig(config) };
+export function saveAppliedScenarioConfig(key: string, config: ScenarioConfig) {
+  appliedConfigs = { ...appliedConfigs, [key]: cloneConfig(config) };
 }
 
-export function getScenarioEnabled(scenarioCode: string) {
-  return scenarioEnabledByCode[scenarioCode] ?? false;
+export function getScenarioEnabled(key: string) {
+  return scenarioEnabledByKey[key] ?? false;
 }
 
-export function saveScenarioEnabled(scenarioCode: string, enabled: boolean) {
-  scenarioEnabledByCode = { ...scenarioEnabledByCode, [scenarioCode]: enabled };
+export function saveScenarioEnabled(key: string, enabled: boolean) {
+  scenarioEnabledByKey = { ...scenarioEnabledByKey, [key]: enabled };
 }

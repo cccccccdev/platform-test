@@ -1,3 +1,4 @@
+import { currentUser } from '../mock/currentUser';
 import { useState } from 'react';
 import { Avatar, Button, Modal, Popover, Table, Tooltip } from 'antd';
 import { CloudServerOutlined, LogoutOutlined, UserOutlined } from '@ant-design/icons';
@@ -36,7 +37,7 @@ export function Brand() {
   );
 }
 
-export function UserProfile({ dark = false, name = '我爱北京天安门' }: { dark?: boolean; name?: string }) {
+export function UserProfile({ dark = false, name = currentUser.name }: { dark?: boolean; name?: string }) {
   const navigate = useNavigate();
   const [networkModalOpen, setNetworkModalOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);

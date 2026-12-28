@@ -29,6 +29,7 @@ const menuItems = [
   { key: '/basic-info/party', label: 'Party' },
   { key: '/basic-info/card-bin', label: 'Card Bin' },
   { key: '/basic-info/party-tenant', label: 'Party&Tenant' },
+  { key: '/basic-info/routing-cloud-mapping', label: 'Cloud Info' },
   { key: '/basic-info/business-type', label: workspaceMenuLabel('Business Type') },
   { key: '/basic-info/institution-type', label: 'Institution Type' },
   { key: '/basic-info/institution', label: 'Institution' },

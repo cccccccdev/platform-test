@@ -1,239 +1,166 @@
-import { useMemo, useState } from 'react';
-import { Button, Checkbox, Collapse, Empty, Form, Input, Modal, Select, Space, Table, Tabs, Typography, message } from 'antd';
-import { PlusCircleOutlined } from '@ant-design/icons';
+import { Button, Collapse, Empty, Form, Input, Modal, Select, Space, Table, Tabs, Tag, message } from 'antd';
+import { useState } from 'react';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { mockChannels } from '../../mock/data';
+import { useServiceStore } from '../basic-info/serviceStore';
+import { useInstitutionReferenceStore } from '../basic-info/institutionReferenceData';
+import { useChannelInstitutionStore } from './channelInstitutionStore';
+import { useAssetRouteStore } from './ChannelInfoAssetRoutePage';
+import { canRemoveSupport, supportKind, matchesScope, normalizeEnv, useRoutingServiceSupportStore, type ServiceBinding, type SupportSource } from './routingServiceSupportStore';
 import type { ConfigAbility } from './types';
+import { getChannelBusinessTypeScopes } from './channelBusinessTypeScope';
+const options=(values:string[])=>[...new Set(values)].map(value=>({value,label:value}));
+export default function ChannelInfoServiceChannelPage({channelCode,cloud,env,configuredAbilities,selectedCode,onSelect}:{channelCode:string;cloud:string;env:string;configuredAbilities:ConfigAbility[];selectedCode:string|null;onSelect:(code:string|null)=>void}) {
+  const scope={channel:channelCode,cloud,environment:env};
+  const {channels,bindings,relations,addChannel,addBinding,addRelations,removeRelations}=useRoutingServiceSupportStore();
+  const services=useServiceStore(s=>s.records);
+  const physical=mockChannels.find(c=>c.code===channelCode);
+  const institutions = useInstitutionReferenceStore(state => state.records);
+  const institutionRecords=useChannelInstitutionStore(s=>s.records);
+  const assetsByScope=useAssetRouteStore(s=>s.recordsByScope);
+  const list=channels.filter(c=>matchesScope(c,scope)); const selected=list.find(c=>c.code===selectedCode);
+  const supported=configuredAbilities.filter(a=>a.versions.some(v=>v.badges.some(b=>b.cloud===cloud&&normalizeEnv(b.env)===normalizeEnv(env))));
+  const [createOpen,setCreateOpen]=useState(false);const [serviceOpen,setServiceOpen]=useState(false);
+  const [createForm]=Form.useForm<{code:string;party:string}>();const [serviceForm]=Form.useForm<{businessType:string;service:string;ability:string}>();
+  const bt=Form.useWatch('businessType',serviceForm);const service=Form.useWatch('service',serviceForm);
+  const availableServices=(services[bt??'']??[]).filter(s=>s.capabilityReferences?.some(r=>supported.some(a=>a.bt===bt&&a.ability===r.ability)));
+  const hasService=(name:string)=>bindings.some(b=>b.channelId===selected?.id&&b.businessType===bt&&b.service===name);
+  const availableAbilities=(availableServices.find(s=>s.name===service)?.capabilityReferences??[]).filter(r=>supported.some(a=>a.bt===bt&&a.ability===r.ability)).map(r=>r.ability);
+  const [support,setSupport]=useState<{binding:ServiceBinding;kind:'institution'|'asset'}>();const [country,setCountry]=useState<string>();const [picked,setPicked]=useState<string[]>([]);
+  const [supportTab,setSupportTab]=useState<'supported'|'available'>('supported');
+  const [messageApi,context]=message.useMessage();
+  const businessTypeScopes = getChannelBusinessTypeScopes(channelCode);
+  const countriesForBusinessType = (businessType: string) => businessTypeScopes.find(item => item.bt === businessType)?.countries ?? [];
+  const supportCountries = support ? countriesForBusinessType(support.binding.businessType) : [];
+  const selectedBindings = bindings.filter(binding => binding.channelId === selected?.id);
 
-type PublishedAbility = {
-  key: string;
-  businessType: string;
-  ability: string;
-  actions: string[];
-};
+  const bindingGroups = [...new Set(selectedBindings.map(binding => binding.businessType))];
 
-type ServiceChannelRecord = {
-  key: string;
-  code: string;
-  party: string;
-  operator: string;
-  operationTime: string;
-  support: Record<string, string[]>;
-};
-
-const now = () => new Date().toLocaleString('sv-SE').replace('T', ' ');
-
-function publishedAbilities(configuredAbilities: ConfigAbility[], cloud: string, env: string): PublishedAbility[] {
-  return configuredAbilities.flatMap((capability) => {
-    const versions = capability.versions.filter((version) =>
-      version.badges.some((badge) => badge.cloud === cloud && badge.env === env));
-    if (!versions.length) return [];
-    const actions = Array.from(new Set(versions.flatMap((version) =>
-      version.flows.flatMap((flow) => flow.triggerEvents ?? []))));
-    return [{
-      key: `${capability.bt}:${capability.ability}`,
-      businessType: capability.bt,
-      ability: capability.ability,
-      actions,
-    }];
-  });
-}
-
-const seedRecords = (channelCode: string, cloud: string, env: string, partyOptions: string[], abilities: PublishedAbility[]): ServiceChannelRecord[] => {
-  if (channelCode !== 'COBO' || !partyOptions.length || !abilities.length) return [];
-  return [{
-    key: `COBO:${cloud}:${env}:COBO`,
-    code: 'COBO',
-    party: partyOptions[0],
-    operator: 'Abe',
-    operationTime: '2026-09-04 10:00:00',
-    support: Object.fromEntries(abilities.map((item) => [item.key, item.actions])),
-  }];
-};
-
-export default function ChannelInfoServiceChannelPage({
-  channelCode,
-  cloud,
-  env,
-  configuredAbilities,
-  selectedCode,
-  onSelect,
-}: {
-  channelCode: string;
-  cloud: string;
-  env: string;
-  configuredAbilities: ConfigAbility[];
-  selectedCode: string | null;
-  onSelect: (code: string | null) => void;
-}) {
-  const [createForm] = Form.useForm<{ code: string; party: string }>();
-  const [createOpen, setCreateOpen] = useState(false);
-  const [abilityOpen, setAbilityOpen] = useState(false);
-  const abilities = useMemo(
-    () => publishedAbilities(configuredAbilities, cloud, env),
-    [cloud, configuredAbilities, env],
-  );
-  const partyOptions = useMemo(() => {
-    const channel = mockChannels.find((item) => item.code === channelCode);
-    return channel?.party ?? [];
-  }, [channelCode]);
-  const storageKey = `${channelCode}:${cloud}:${env}`;
-  const [recordsByScope, setRecordsByScope] = useState<Record<string, ServiceChannelRecord[]>>({});
-  const records = recordsByScope[storageKey] ?? seedRecords(channelCode, cloud, env, partyOptions, abilities);
-  const selected = records.find((item) => item.code === selectedCode) ?? null;
-  const businessTypes = useMemo(
-    () => Array.from(new Set(abilities.map((item) => item.businessType))),
-    [abilities],
-  );
-  const [activeBusinessType, setActiveBusinessType] = useState<string>();
-  const currentBusinessType = activeBusinessType && businessTypes.includes(activeBusinessType)
-    ? activeBusinessType
-    : businessTypes[0];
-  const [draftSupport, setDraftSupport] = useState<Record<string, string[]>>({});
-
-  const saveCreate = async () => {
-    const values = await createForm.validateFields();
-    if (records.some((item) => item.code.trim().toLowerCase() === values.code.trim().toLowerCase())) {
-      createForm.setFields([{ name: 'code', errors: ['Service Channel already exists in this Cloud and Env'] }]);
-      return;
+  function supportCandidates(): SupportSource[] {
+    if (!support || !country || !supportCountries.includes(country)) return [];
+    const { businessType, ability } = support.binding;
+    if (support.kind === 'asset') {
+      const routes = assetsByScope[`${channelCode}::${cloud}::${env}::${ability}`] ?? [];
+      return routes.filter(row => row.country === country && row.businessType === businessType && row.ability === ability)
+        .map(row => ({ ...row, kind: 'asset' }));
     }
-    const record: ServiceChannelRecord = {
-      key: `${storageKey}:${values.code.trim()}`,
-      code: values.code.trim(),
-      party: values.party,
-      operator: 'current.user',
-      operationTime: now(),
-      support: {},
-    };
-    setRecordsByScope((current) => ({ ...current, [storageKey]: [...records, record] }));
-    setCreateOpen(false);
-    createForm.resetFields();
-    message.success('Service Channel created');
-  };
+    const records = institutionRecords.filter(row => row.channelCode === channelCode && row.bt === businessType &&
+      row.ability === ability && row.country === country && (!row.cloud || row.cloud === cloud) &&
+      (!row.environment || normalizeEnv(row.environment) === normalizeEnv(env)));
+    if (businessType !== 'POS') return records.map(row => ({ ...row, kind: 'institution' }));
+    const schemes = institutions.filter(row => row.institutionTypes.includes('CARD_SCHEME') && row.country === country);
+    return records.flatMap(row => schemes.map(scheme => ({
+      ...row, id: `${row.id}#${scheme.code}`, institutionCode: `${row.institutionCode}#${scheme.code}`, kind: 'institution' as const,
+    })));
+  }
 
-  const openAbility = (businessType: string) => {
-    setActiveBusinessType(businessType);
-    setDraftSupport(Object.fromEntries(abilities
-      .filter((item) => item.businessType === businessType)
-      .map((item) => [item.key, selected?.support[item.key] ?? []])));
-    setAbilityOpen(true);
-  };
+  const existing = relations.filter(row => row.bindingId === support?.binding.id && row.kind === support?.kind && row.country === country);
+  const supportedIds = new Set(existing.map(row => row.id));
+  const available = supportCandidates().filter(row => !supportedIds.has(row.id));
+  const supportedTab = supportTab === 'supported';
+  const supportRows = supportedTab ? existing : available;
+  const selectable = new Set((supportedTab ? existing.filter(canRemoveSupport) : available).map(row => row.id));
+  const selectedIds = picked.filter(id => selectable.has(id));
 
-  const saveAbility = () => {
-    if (!selected || !currentBusinessType) return;
-    const nextSupport = { ...selected.support };
-    abilities.filter((item) => item.businessType === currentBusinessType).forEach((item) => {
-      nextSupport[item.key] = draftSupport[item.key] ?? [];
+  function openSupport(binding: ServiceBinding) {
+    setSupport({ binding, kind: supportKind(binding.businessType, binding.ability) });
+    setCountry(countriesForBusinessType(binding.businessType)[0]);
+    setSupportTab('supported');
+    setPicked([]);
+  }
+  function addSelected() {
+    if(!support)return;
+    available.filter(row=>selectedIds.includes(row.id)).forEach(row=>addRelations([support.binding.id],row));
+    setPicked([]);
+    messageApi.success('Selected records added.');
+  }
+  function deleteSelected() {
+    const keys = existing.filter(row=>selectedIds.includes(row.id)).map(row=>row.key);
+    if (!keys.length) return;
+    Modal.confirm({
+      title: `Delete ${keys.length} selected ${support?.kind==='asset'?'Asset Route':'Institution'} relation${keys.length===1?'':'s'}?`,
+      content: 'The selected relations will also be removed from Operation Config.',
+      okText: 'Delete', okButtonProps: { danger: true },
+      onOk: () => {
+        try { removeRelations(keys); setPicked([]); messageApi.success('Selected relations removed from Operation Config.'); }
+        catch (error) { messageApi.error((error as Error).message); }
+      },
     });
-    setRecordsByScope((current) => ({
-      ...current,
-      [storageKey]: records.map((item) => item.key === selected.key
-        ? { ...item, support: nextSupport, operator: 'current.user', operationTime: now() }
-        : item),
-    }));
-    setAbilityOpen(false);
-    message.success('Supported Ability updated');
-  };
-
-  const abilityTabs = (businessType: string, editable: boolean) => abilities
-    .filter((item) => item.businessType === businessType)
-    .map((ability) => ({
-      key: ability.key,
-      label: ability.ability,
-      children: ability.actions.length ? (
-        <Table
-          rowKey={(action) => action}
-          pagination={false}
-          dataSource={ability.actions}
-          columns={[
-            { title: 'Action', dataIndex: 'action', render: (_, action: string) => action },
-            { title: 'Mandatory', width: '30%', render: () => 'No' },
-            {
-              title: editable ? <Space><Checkbox
-                checked={ability.actions.length > 0 && (draftSupport[ability.key]?.length ?? 0) === ability.actions.length}
-                indeterminate={(draftSupport[ability.key]?.length ?? 0) > 0 && (draftSupport[ability.key]?.length ?? 0) < ability.actions.length}
-                onChange={(event) => setDraftSupport((current) => ({
-                  ...current,
-                  [ability.key]: event.target.checked ? ability.actions : [],
-                }))}
-              />Support</Space> : 'Support',
-              width: '34%',
-              render: (_, action: string) => <Checkbox
-                disabled={!editable}
-                checked={(editable ? draftSupport : selected?.support ?? {})[ability.key]?.includes(action)}
-                onChange={(event) => setDraftSupport((current) => ({
-                  ...current,
-                  [ability.key]: event.target.checked
-                    ? Array.from(new Set([...(current[ability.key] ?? []), action]))
-                    : (current[ability.key] ?? []).filter((item) => item !== action),
-                }))}
-              />,
-            },
-          ]}
-        />
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No published Action" />,
-    }));
-
-  if (selected) return <div className="service-channel-detail">
-    <div className="service-channel-context"><strong>Service Channel:</strong> {selected.code}</div>
-    {businessTypes.length ? <Collapse
-      defaultActiveKey={businessTypes}
-      items={businessTypes.map((businessType) => ({
-        key: businessType,
-        label: businessType,
-        extra: <Button type="text" icon={<PlusCircleOutlined />} onClick={(event) => {
-          event.stopPropagation();
-          openAbility(businessType);
-        }}>Add Support Ability</Button>,
-        children: <Tabs items={abilityTabs(businessType, false)} />,
-      }))}
-    /> : <Empty description="No published Ability in the current Cloud and Env." />}
-    <Modal
-      title="Add Ability"
-      open={abilityOpen}
-      width={1100}
-      className="service-channel-ability-modal"
-      onCancel={() => setAbilityOpen(false)}
-      onOk={saveAbility}
-      okText="Submit"
-    >
-      <Typography.Title level={5}>Business Type: {currentBusinessType}</Typography.Title>
-      {currentBusinessType && <Tabs items={abilityTabs(currentBusinessType, true)} />}
-    </Modal>
-  </div>;
-
-  return <div className="service-channel-list">
-    <div className="service-channel-list-actions">
-      <Button type="primary" onClick={() => setCreateOpen(true)}>Create Service Channel</Button>
+  }
+  return <div className={selected ? "service-channel-detail" : "service-channel-list"}>{context}{!selected?<>
+    <div className="service-channel-list-actions"><Button type="primary" icon={<PlusOutlined />} onClick={()=>{createForm.resetFields();setCreateOpen(true);}}>Create Service Channel</Button></div>
+    <Table className="service-channel-standard-table" rowKey="id" dataSource={list} columns={[{title:'Service Channel',dataIndex:'code'},{title:'Party',dataIndex:'party'},{title:'Operator',dataIndex:'operator'},{title:'Operation Time',dataIndex:'operationTime'},{title:'Operation',render:(_,row)=><Button type="link" onClick={()=>onSelect(row.code)}>Config</Button>}]}/>
+    <Modal title="Create Service Channel" open={createOpen} forceRender onCancel={()=>setCreateOpen(false)} onOk={()=>createForm.submit()}><Form form={createForm} layout="vertical" onFinish={v=>{try{addChannel(scope,v.code.trim(),v.party);setCreateOpen(false);}catch(e){messageApi.error((e as Error).message);}}}><Form.Item name="code" label="Service Channel" rules={[{required:true,whitespace:true}]}><Input/></Form.Item><Form.Item name="party" label="Party" rules={[{required:true}]}><Select options={options(physical?.party??[])}/></Form.Item></Form></Modal>
+    </>:<><div className="service-channel-detail-context">
+      <span className="flow-groups-channel">Service Channel: {selected.code}</span>
+      <span className="flow-groups-channel">Party: {selected.party}</span>
+      <span className="flow-groups-channel">Channel: {channelCode}</span>
     </div>
-    <Table<ServiceChannelRecord>
-      rowKey="key"
-      dataSource={records}
-      pagination={{ pageSize: 10, showTotal: (total) => `Total ${total} items` }}
-      columns={[
-        { title: 'Channel Code', dataIndex: 'code' },
-        { title: 'Party', dataIndex: 'party' },
-        { title: 'Operator', dataIndex: 'operator' },
-        { title: 'Operation Time', dataIndex: 'operationTime' },
-        { title: 'Operation', width: 150, render: (_, record) => <Button type="link" onClick={() => onSelect(record.code)}>Capability</Button> },
-      ]}
-    />
+    <div className="service-channel-detail-toolbar"><h2>Supported Services</h2><Button type="primary" icon={<PlusOutlined />} onClick={()=>{serviceForm.resetFields();setServiceOpen(true);}}>Add Service</Button></div>
+    {!selectedBindings.length ? <Empty description="No supported Service" /> :
+      <Collapse className="service-channel-service-groups" defaultActiveKey={bindingGroups}
+        items={bindingGroups.map(type => ({
+          key: type,
+          label: type,
+          children: <Table<ServiceBinding> className="service-channel-standard-table" rowKey="id" pagination={false} size="middle"
+            dataSource={selectedBindings.filter(binding => binding.businessType === type)}
+            columns={[
+              { title: 'Service', dataIndex: 'service' },
+              { title: 'Ability', dataIndex: 'ability' },
+              { title: 'Operations', render: (_, binding) => <Button type="link" onClick={() => openSupport(binding)}>
+                {supportKind(binding.businessType, binding.ability) === 'asset' ? 'Asset Route' : 'Institution'}
+              </Button> },
+            ]} />,
+        }))}
+      />}
+    <Modal title="Add Service" open={serviceOpen} forceRender onCancel={()=>setServiceOpen(false)} onOk={()=>serviceForm.submit()}><Form form={serviceForm} layout="vertical" onFinish={v=>{try{addBinding(selected,v.businessType,v.service,v.ability);setServiceOpen(false);}catch(e){messageApi.error((e as Error).message);}}}><Form.Item name="businessType" label="Business Type" rules={[{required:true}]}><Select options={options(businessTypeScopes.map(item=>item.bt))} onChange={()=>serviceForm.setFieldsValue({service:undefined,ability:undefined})}/></Form.Item><Form.Item name="service" label="Service" rules={[{required:true}]} extra={bt && !availableServices.length ? "No Service is mapped to a Capability supported by this Channel in the selected environment." : "Only one Ability can be configured for each Service within a Service Channel."}><Select disabled={!bt} notFoundContent="No mapped Service" options={availableServices.map(s=>({value:s.name,label:s.name,disabled:hasService(s.name)}))} onChange={()=>serviceForm.setFieldValue('ability',undefined)}/></Form.Item><Form.Item name="ability" label="Ability" rules={[{required:true}]}><Select disabled={!service} notFoundContent="No supported Ability" options={options(availableAbilities)}/></Form.Item></Form></Modal>
+    </>}
     <Modal
-      title="Create Service"
-      open={createOpen}
-      width={720}
-      className="service-channel-create-modal"
-      onCancel={() => { setCreateOpen(false); createForm.resetFields(); }}
-      onOk={saveCreate}
-      okText="OK"
+      title={support?.kind === 'asset' ? 'Asset Routes' : 'Institutions'}
+      className="service-channel-support-modal"
+      width={1240}
+      open={Boolean(support)}
+      onCancel={()=>setSupport(undefined)}
+      footer={<div className="service-channel-support-footer">
+        <span>{selectedIds.length} selected</span>
+        <Space>
+          <Button onClick={()=>setSupport(undefined)}>Close</Button>
+          {supportTab==='available'
+            ? <Button type="primary" icon={<PlusOutlined />} disabled={!selectedIds.length} onClick={addSelected}>Add Selected</Button>
+            : <Button type="primary" danger icon={<DeleteOutlined />} disabled={!selectedIds.length} onClick={deleteSelected}>Delete Selected</Button>}
+        </Space>
+      </div>}
     >
-      <Form form={createForm} layout="vertical">
-        <Form.Item name="code" label="Service Channel" rules={[{ required: true, whitespace: true }]}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="party" label="Party" rules={[{ required: true }]}>
-          <Select showSearch options={partyOptions.map((value) => ({ label: value, value }))} />
-        </Form.Item>
-      </Form>
+      <div className="service-channel-support-context">
+        <span className="flow-groups-channel">Service Channel: {selected?.code}</span>
+        <span className="flow-groups-channel">Business Type: {support?.binding.businessType}</span>
+        <span className="flow-groups-channel">Service: {support?.binding.service}</span>
+        <span className="flow-groups-channel">Ability: {support?.binding.ability}</span>
+      </div>
+      <Space className="service-channel-support-filter">
+        <span>Country</span>
+        <Select value={country} style={{width:160}} disabled={!supportCountries.length} placeholder="No Country" options={options(supportCountries)} onChange={value=>{setCountry(value);setPicked([]);}}/>
+      </Space>
+      <Tabs activeKey={supportTab} onChange={key=>{setSupportTab(key as 'supported'|'available');setPicked([]);}} items={[
+        {key:'supported',label:`Supported (${existing.length})`},
+        {key:'available',label:`Available (${available.length})`},
+      ]}/>
+
+      <Table key={JSON.stringify([support?.binding.id, country, supportTab])} className="service-channel-standard-table" size="middle" rowKey="id" dataSource={supportRows} scroll={{x:support?.kind==='asset'?1200:750}} pagination={{pageSize:10,showTotal:total=>`Total ${total} items`}}
+        rowSelection={{
+          preserveSelectedRowKeys: true,
+          selectedRowKeys: selectedIds,
+          getCheckboxProps: row => ({ disabled: !selectable.has(row.id) }),
+          onChange: keys => setPicked(keys.map(String).filter(id => selectable.has(id))),
+        }}
+        columns={[
+          ...(support?.kind==='asset'?[{title:'Source Currency',dataIndex:'sourceCurrency'},{title:'Source Chain',dataIndex:'sourceChain'},{title:'Target Currency',dataIndex:'targetCurrency'},{title:'Target Chain',dataIndex:'targetChain'},{title:'Decimal',dataIndex:'decimal'},{title:'Min Amount',dataIndex:'minSourceAmount'},{title:'Max Amount',dataIndex:'maxSourceAmount'}]:[{title:'Institution Name',dataIndex:'institutionName'}]),
+          {title:'Institution Code',dataIndex:'institutionCode'},
+          ...(supportedTab ? [{
+            title: 'Route Status', dataIndex: 'routeEnabled', width: 135,
+            render: (enabled: boolean) => <Tag color={enabled ? 'green' : 'default'}>{enabled ? 'ON' : 'OFF'}</Tag>,
+          }] : []),
+        ]}/>
     </Modal>
   </div>;
 }

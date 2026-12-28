@@ -12,6 +12,8 @@ export interface InstitutionRecord {
 }
 
 const initialInstitutions: InstitutionRecord[] = [
+  ...[['000016','First Bank Of Nigeria'],['000009','Citibank Nigeria'],['000020','HERITAGE BANK']].map(([code,name])=>({code,name,country:'NG',institutionTypes:['BANK'],relationInstitutions:[],operator:'Demo',operationTime:'2026-12-22 10:00:00'})),
+  ...['AFRIGO','VERVE','MASTERCARD','VISA'].map(code=>({code,name:code,country:'NG',institutionTypes:['CARD_SCHEME'],relationInstitutions:[],operator:'Demo',operationTime:'2026-12-22 10:00:00'})),
   { name: 'NEDBANK LIMITED', code: '198765', country: 'GSA', institutionTypes: ['BANK'], relationInstitutions: [], operator: '胡冰楠', operationTime: '2026-05-22 06:53:57' },
   { name: 'VISA', code: 'VISA', country: 'ZA', institutionTypes: ['CARD_SCHEME'], relationInstitutions: [], operator: 'haixia.zhang', operationTime: '2026-05-26 07:31:43' },
   { name: 'MasterCard', code: 'MASTERCARD', country: 'ZA', institutionTypes: ['CARD_SCHEME'], relationInstitutions: [], operator: 'haixia.zhang', operationTime: '2026-05-26 07:31:13' },

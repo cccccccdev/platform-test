@@ -1,3 +1,4 @@
+import { CLOUD_DEPLOY_SEQUENCES } from './cloudDeployment';
 import { create } from 'zustand';
 import type { CloudType, ConfigAbility, EnvType, FlowConfig, FlowGroupVersion, GroupStatus, DeployRecord, SubmittedFlowContent } from './types';
 import { capabilityActionOptions } from '../../mock/data';
@@ -452,7 +453,26 @@ const createCoboStablecoinGroup = (ability: 'ON_RAMP' | 'OFF_RAMP' | 'PAY_OUT', 
   };
 };
 
+function routingDemoAbility(bt: string, ability: string, groupId:number, cloud: CloudType, envs: EnvType[], action: 'TRANSACTION' | 'QUERY' = 'TRANSACTION'): ConfigAbility {
+  const base = createCoboStablecoinGroup('PAY_OUT', groupId);
+  const badges = envs.map(env=>({cloud,env}));
+  const template = action === 'QUERY' ? 'UPSTREAM_TRIGGERED_QUERY' : 'UPSTREAM_TRIGGERED_TRANSACTION';
+  return { bt, ability, integrationRecordId:'IR-000906',actions:[action],stateMachine:'NO_STATE_MACHINE', versions:[{
+    ...base, id:`routing_demo_${groupId}`, remark:'Routing demo published capability',status:envs.includes('PROD')?'PROD':'DAILY',badges,
+    deployRecords: badges.map(badge=>({...badge,app:'omnicore',version:base.version,operator:'Demo',operationTime:'2026-12-23 10:00:00'})),
+    flows:[{...base.flows[0],id:`routing_demo_flow_${groupId}`,name:`${bt}_${ability}_${action}`,template,triggerEvents:[action],...buildTemplateCanvas(template)}],
+  }] };
+}
+
 const seedAbilities: Record<string, ConfigAbility[]> = {
+  ROUTING_DEMO: [
+    routingDemoAbility('BANK_ACCOUNT_CREDIT','TRANSFER_INTER',906,'ALIYUN',['DAILY','PROD']),
+    routingDemoAbility('BANK_ACCOUNT_CREDIT','TRANSFER_INTRA',909,'ALIYUN',['DAILY','PROD']),
+    routingDemoAbility('BANK_ACCOUNT_CREDIT','CUSTOMER_VALIDATION_INTER',910,'ALIYUN',['DAILY','PROD'],'QUERY'),
+    routingDemoAbility('BANK_ACCOUNT_CREDIT','CUSTOMER_VALIDATION_INTRA',911,'ALIYUN',['DAILY','PROD'],'QUERY'),
+    routingDemoAbility('POS','PURCHASE',907,'ALIYUN',['DAILY','PROD']),
+    routingDemoAbility('STABLECOIN','PAY_OUT',908,'ONELOOP_INFRA',['DAILY','PROD']),
+  ],
   COBO: [
     {
       bt: 'STABLECOIN',
@@ -1127,7 +1147,8 @@ const seedAbilities: Record<string, ConfigAbility[]> = {
       versions: [],
     },
   ],
-  PAYSTACK_NG: [],
+  NIBSS: [{ bt:'POS', ability:'PURCHASE', integrationRecordId:'IR-000905', actions:['TRANSACTION'], stateMachine:'NO_STATE_MACHINE', versions:[{...createCoboStablecoinGroup('PAY_OUT',905), id:'nibss_pos_demo',remark:'Demo POS purchase publication',status:'PROD',badges:[{cloud:'ALIYUN',env:'DAILY'},{cloud:'ALIYUN',env:'PROD'}],deployRecords:[{cloud:'ALIYUN',app:'omnicore',env:'DAILY',version:'20260904100000',operator:'Demo',operationTime:'2026-12-22 10:00:00'},{cloud:'ALIYUN',app:'omnicore',env:'PROD',version:'20260904100000',operator:'Demo',operationTime:'2026-12-22 10:00:00'}],flows:[{...createCoboStablecoinGroup('PAY_OUT',905).flows[0],id:'nibss_pos_flow',name:'POS_PURCHASE_TRANSACTION'}]}] }],
+  PAYSTACK_NG: [{ bt:'BANK_ACCOUNT_CREDIT', ability:'TRANSFER_INTER', integrationRecordId:'IR-000904', actions:['TRANSACTION'], stateMachine:'NO_STATE_MACHINE', versions:[{...createCoboStablecoinGroup('PAY_OUT', 904), id:'paystack_bank_transfer_demo', remark:'Demo bank transfer publication',status:'PROD',badges:[{cloud:'ALIYUN',env:'DAILY'},{cloud:'ALIYUN',env:'PROD'}],deployRecords:[{cloud:'ALIYUN',app:'omnicore',env:'DAILY',version:'20260904100000',operator:'Demo',operationTime:'2026-12-22 10:00:00'},{cloud:'ALIYUN',app:'omnicore',env:'PROD',version:'20260904100000',operator:'Demo',operationTime:'2026-12-22 10:00:00'}],flows:[{...createCoboStablecoinGroup('PAY_OUT',904).flows[0],id:'paystack_bank_transfer_flow',name:'BANK_ACCOUNT_CREDIT_TRANSFER_INTER_TRANSACTION'}]}] }],
 };
 
 const seedResourceVersions: Record<string, { globalVariables: string; credentials: string; orderVariables: string }> = {
@@ -1170,16 +1191,6 @@ function snapshotFlow(flow: FlowConfig): SubmittedFlowContent {
     canvasEdges: flow.canvasEdges,
   };
 }
-
-export const CLOUD_DEPLOY_SEQUENCES = {
-  MFB: ['DAILY', 'PRE', 'PROD'],
-  BD: ['DAILY', 'PRE', 'PROD'],
-  PK: ['DAILY', 'PRE', 'PROD'],
-  ALIYUN: ['DAILY', 'PRE', 'PROD'],
-  ALIYUN_FRANKFURT: ['DAILY', 'PRE', 'PROD'],
-  ONELOOP: ['DAILY', 'PROD'],
-  ONELOOP_INFRA: ['DAILY', 'PROD'],
-} as const satisfies Record<CloudType, readonly EnvType[]>;
 
 export interface DeployPreview {
   currentStatus: 'UNDEPLOYED' | EnvType;

@@ -9,9 +9,11 @@ const AnnouncementLayout = lazy(() => import('../components/AnnouncementLayout')
 const HomePage = lazy(() => import('../pages/home/HomePage'));
 const OperationConfigLayout = lazy(() => import('../pages/operation-config/OperationConfigLayout'));
 const OperationConfigPlaceholderPage = lazy(() => import('../pages/operation-config/OperationConfigPlaceholderPage'));
+const PosChannelAcquirerPage = lazy(() => import('../pages/operation-config/PosChannelAcquirerPage'));
 const ServiceChannelOperationPage = lazy(() => import('../pages/operation-config/ServiceChannelOperationPage'));
 const ServiceChannelOperationDetailPage = lazy(() => import('../pages/operation-config/ServiceChannelOperationDetailPage'));
 const ServiceChannelAssetRoutePage = lazy(() => import('../pages/operation-config/ServiceChannelAssetRoutePage'));
+const PosInstitutionMigrationPage = lazy(() => import('../pages/operation-config/PosInstitutionMigrationPage'));
 const ServiceChannelInstitutionPage = lazy(() => import('../pages/operation-config/ServiceChannelInstitutionPage'));
 const ScheduleTransPage = lazy(() => import('../pages/operation-config/ScheduleTransPage'));
 const RouteEventPage = lazy(() => import('../pages/operation-config/RouteEventPage'));
@@ -44,6 +46,7 @@ const TestPage = lazy(() => import('../pages/channel-integration/TestPage'));
 
 // Basic Info pages (has sidebar)
 const CurrencyPage = lazy(() => import('../pages/basic-info/CurrencyPage'));
+const RoutingCloudMappingPage = lazy(() => import('../pages/basic-info/RoutingCloudMappingPage'));
 const CountryPage = lazy(() => import('../pages/basic-info/CountryPage'));
 const InstitutionTypePage = lazy(() => import('../pages/basic-info/InstitutionTypePage'));
 const InstitutionPage = lazy(() => import('../pages/basic-info/InstitutionPage'));
@@ -260,6 +263,7 @@ const router = createHashRouter(
           { path: 'merchant', element: <MerchantPage /> },
           { path: 'party', element: <ComingSoonPage title="Party" /> },
           { path: 'card-bin', element: <CardBinPage /> },
+          { path: 'routing-cloud-mapping', element: <RoutingCloudMappingPage /> },
           { path: 'party-tenant', element: <ComingSoonPage title="Party & Tenant" /> },
           { path: 'institution-type', element: <InstitutionTypePage /> },
           { path: 'institution', element: <InstitutionPage /> },
@@ -295,13 +299,15 @@ const router = createHashRouter(
       { path: 'business-type-service-channel', element: <ServiceChannelOperationPage /> },
       { path: 'business-type-service-channel/details', element: <ServiceChannelOperationDetailPage /> },
       { path: 'service-channel-asset-route', element: <ServiceChannelAssetRoutePage /> },
-      { path: 'service-channel-institution', element: <ServiceChannelInstitutionPage key="general" /> },
-      { path: 'pos-channel-acquirer', element: <OperationConfigPlaceholderPage title="POS Channel Acquirer" /> },
-      { path: 'pos-service-channel-institution', element: <ServiceChannelInstitutionPage key="pos" posOnly /> },
+      { path: 'service-channel-institution', element: <ServiceChannelInstitutionPage /> },
+      { path: 'pos-channel-acquirer', element: <PosChannelAcquirerPage /> },
+      { path: 'pos-channel-acquirer/details', element: <PosChannelAcquirerPage /> },
+      { path: 'pos-channel-acquirer/modify', element: <PosChannelAcquirerPage /> },
+      { path: 'pos-service-channel-institution', element: <PosInstitutionMigrationPage /> },
       { path: 'schedule-trans', element: <ScheduleTransPage /> },
       { path: 'probe-test-list', element: <OperationConfigPlaceholderPage title="ProbeTest List" /> },
       { path: 'route-event', element: <RouteEventPage /> },
-      { path: 'route-event/create', element: <RouteEventDetailPage /> },
+      { path: 'route-event/create', element: <Navigate to="/operation-config/route-event?create=1" replace /> },
       { path: 'route-event/:recordId', element: <RouteEventDetailPage /> },
       { path: 'availability-monitoring', element: <AvailabilityMonitoringPage /> },
       { path: 'availability-monitoring/create', element: <AvailabilityMonitoringDetailPage /> },
