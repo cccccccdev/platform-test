@@ -1,4 +1,5 @@
-import { downloadServiceChannels } from './serviceChannelExport';
+import FileListModal from '../../components/FileListModal';
+import { downloadServiceChannels, queueServiceChannelExport, readServiceChannelFiles } from './serviceChannelExport';
 import RoutingQueryForm from './RoutingQueryForm';
 import RoutingServiceFields from './RoutingServiceFields';
 import { Breadcrumb, Button, Form, Input, InputNumber, message, Modal, Select, Space, Switch, Table, Tag, Tooltip } from 'antd';
@@ -26,10 +27,19 @@ function ServiceChannelContent({scope}:{scope:RoutingScope}) {
   const [configForm] = Form.useForm<ConfigFields>();
   const defaults=scope.country==='GSA'?{country:scope.country,businessType:'STABLECOIN',service:'PAY_OUT'}:{...defaultOperationFilters,country:scope.country};
   const [exportOpen, setExportOpen] = useState(false);
+  const [files, setFiles] = useState<ReturnType<typeof readServiceChannelFiles>>();
   const [query, setQuery] = useState<OperationFilters>(defaults);
   const [config, setConfig] = useState<ServiceChannelOperation>();
   const [messageApi, messageContext] = message.useMessage();
   const rows = queryServiceChannelOperations(records, query);
+
+  function openFileList() {
+    try {
+      setFiles(readServiceChannelFiles(scope));
+    } catch {
+      messageApi.error('Unable to load File List. Please try again.');
+    }
+  }
 
   function channelDetailsUrl(row: ServiceChannelOperation, mode: 'detail' | 'modify') {
     const search = new URLSearchParams({ record: operationRowKey(row), mode, environment, country: scope.country, tenant: scope.tenant });
@@ -74,7 +84,10 @@ function ServiceChannelContent({scope}:{scope:RoutingScope}) {
       <div className="routing-page-heading-row">
         <h1>Service Channel Information</h1>
         <Tag color="green">{scope.country} - {scope.tenant} - {scope.environment}</Tag>
-        <Button style={{ marginLeft: 'auto' }} icon={<DownloadOutlined />} disabled={!records.length} onClick={() => setExportOpen(true)}>Export</Button>
+        <Space style={{ marginLeft: 'auto' }}>
+          <Button onClick={openFileList}>File List</Button>
+          <Button icon={<DownloadOutlined />} disabled={!records.length} onClick={() => setExportOpen(true)}>Export</Button>
+        </Space>
       </div>
     </div>
     <div className="availability-monitoring-content">
@@ -108,17 +121,19 @@ function ServiceChannelContent({scope}:{scope:RoutingScope}) {
           ]} />
       </section>
     </div>
-    <Modal title="Export Service Channels" open={exportOpen} okText="Download"
+    <FileListModal open={Boolean(files)} files={files ?? []} onClose={() => setFiles(undefined)} onDownload={downloadServiceChannels} />
+    <Modal title="Export Service Channels" open={exportOpen} okText="Export"
       onCancel={() => setExportOpen(false)}
       onOk={() => {
         try {
-          downloadServiceChannels(scope, records);
+          queueServiceChannelExport(scope, records);
           setExportOpen(false);
+          messageApi.success('Export task added. Download the file from File List when ready.');
         } catch {
           messageApi.error('Export failed. Please try again.');
         }
       }}>
-      <p>All Service Channel information for Country <strong>{scope.country}</strong>, Tenant <strong>{scope.tenant}</strong> and Env <strong>{environment}</strong> will be exported.</p>
+      <p>All Service Channel information for Country <strong>{scope.country}</strong>, Tenant <strong>{scope.tenant}</strong> and Env <strong>{environment}</strong> will be exported. Download the file from File List when ready.</p>
     </Modal>
     <Modal forceRender title="Priority & Weight" open={Boolean(config)} width={520} onCancel={() => setConfig(undefined)} onOk={() => configForm.submit()}>
       <Form form={configForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} onFinish={saveConfig} className="service-channel-operation-dialog">

@@ -41,9 +41,12 @@ function hasQueryScope(filters: InstitutionOperationFilters) {
   return Boolean(normalize(filters.country) && normalize(filters.businessType) && normalize(filters.service));
 }
 
-export function getInstitutionBulkTargets(rows: InstitutionOperation[], filters: InstitutionBulkFilters) {
-  if (!normalize(filters.country)) return [];
-  const pos = normalize(filters.businessType) ? same(filters.businessType, 'POS') : Boolean(filters.issuerBank || filters.cardScheme);
+export function getInstitutionBulkTargets(
+  rows: InstitutionOperation[], filters: InstitutionBulkFilters, queryBusinessType: string,
+) {
+  if (!normalize(filters.country) || !normalize(queryBusinessType)) return [];
+  const pos = same(queryBusinessType, 'POS');
+  if (same(filters.businessType, 'POS') !== pos) return [];
   if (pos ? !normalize(filters.issuerBank) || !normalize(filters.cardScheme) : !normalize(filters.institutionName)) return [];
 
   return rows.filter(row => {

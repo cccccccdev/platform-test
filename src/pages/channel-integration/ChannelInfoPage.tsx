@@ -36,6 +36,7 @@ import OrderMatchRuleFields, { type OrderMatchFields } from './OrderMatchRuleFie
 import { ConditionNodeDrawer } from './ConditionConfigurationDrawer';
 import HttpCallDrawer from './HttpCallDrawer';
 import { InboundRequestDrawer, InboundResponseDrawer } from './InboundComponentDrawer';
+import FileListModal from '../../components/FileListModal';
 import { Brand, UserProfile } from '../../components/PlatformChrome';
 import { AnnouncementChrome } from '../../components/AnnouncementOverlays';
 import ChannelInfoChainPage from './ChannelInfoChainPage';
@@ -2400,9 +2401,8 @@ export default function ChannelInfoPage() {
         </Form>
       </Modal>
 
-      <Modal title="File List" open={fileListOpen} onCancel={() => setFileListOpen(false)} footer={<Button onClick={() => setFileListOpen(false)}>Close</Button>} width={760}>
-        <Table rowKey="id" pagination={false} dataSource={fileRows} columns={[{ title: 'File Name', dataIndex: 'fileName' }, { title: 'Type', dataIndex: 'type', width: 120 }, { title: 'Operator', dataIndex: 'operator', width: 150 }, { title: 'Operation Time', dataIndex: 'operationTime', width: 190 }, { title: 'Operation', width: 120, render: (_, row) => <Button type="link" size="small" onClick={() => message.success(`Downloading ${row.fileName}`)}>Download</Button> }]} />
-      </Modal>
+      <FileListModal open={fileListOpen} files={fileRows} onClose={() => setFileListOpen(false)}
+        onDownload={row => message.success(`Downloading ${row.fileName}`)} />
 
       <Modal title="Change History" open={!!externalHistory || !!internalHistory} onCancel={() => { setExternalHistory(null); setInternalHistory(null); }} footer={<Button onClick={() => { setExternalHistory(null); setInternalHistory(null); }}>Close</Button>} width={1000}>
         {externalHistory && (

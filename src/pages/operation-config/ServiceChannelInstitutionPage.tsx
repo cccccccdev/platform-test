@@ -34,7 +34,6 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
   const businessType = Form.useWatch('businessType', form);
   const bulkValues = Form.useWatch([], bulkForm) as Partial<BulkFields> | undefined;
   const pos = query?.businessType === 'POS';
-  const bulkPos = (bulkValues?.businessType ?? query?.businessType) === 'POS';
   const rows = query ? queryInstitutions(records, query) : [];
   const institutionNames = options([
     ...records.filter(row => row.businessType === businessType).map(row => row.institutionName),
@@ -58,13 +57,14 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
   }
 
   function bulkTargets(values: InstitutionBulkFilters) {
-    return getInstitutionBulkTargets(records, { ...values, country: scope.country });
+    if (!query?.businessType) return [];
+    return getInstitutionBulkTargets(records, { ...values, country: scope.country }, query.businessType);
   }
 
   const matching = bulkTargets(bulkValues ?? {});
   const hasChanges = matching.some(row => row.routeEnabled !== (bulkValues?.status === 'ON'));
   const reviewing = matching.some(row => row.pendingStatus !== undefined);
-  const bulkRecords = records.filter(row => (row.businessType === 'POS') === bulkPos
+  const bulkRecords = records.filter(row => (row.businessType === 'POS') === pos
     && (!bulkValues?.businessType || row.businessType === bulkValues.businessType));
   const bulkInstitutionNames = options(bulkRecords
     .filter(row => !bulkValues?.service || row.service === bulkValues.service)
@@ -147,10 +147,10 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
       onOk={() => bulkForm.submit()} okButtonProps={{ disabled: !bulkValues?.status || !hasChanges || reviewing }} width={600}>
       <RoutingQueryContext query={{ country: scope.country, tenant: scope.tenant, environment: scope.environment }} />
       <Form form={bulkForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} onFinish={saveBulk} className="service-channel-operation-dialog">
-        <RoutingServiceFields servicesWithoutBusinessType={bulkRecords.map(row => row.service)}
+        <RoutingServiceFields bulkMode={pos ? 'pos' : 'non-pos'} servicesWithoutBusinessType={bulkRecords.map(row => row.service)}
           onBusinessTypeChange={() => bulkForm.setFieldsValue({ institutionName: undefined, issuerBank: undefined, cardScheme: undefined })}
           onServiceChange={() => bulkForm.setFieldValue('institutionName', undefined)} />
-        {bulkPos ? <>
+        {pos ? <>
           <Form.Item label="Issuer Bank" name="issuerBank" rules={[{ required: true, whitespace: true }]} preserve={false}>
             <Input placeholder="Bank code or name" />
           </Form.Item>
