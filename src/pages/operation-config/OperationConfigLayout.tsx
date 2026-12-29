@@ -3,7 +3,7 @@ import { currentUser } from '../../mock/currentUser';
 import { DownOutlined } from '@ant-design/icons';
 import { Button, Empty, Layout, Menu, Select } from 'antd';
 import { useState } from 'react';
-import { useRoutingCloudStore, type RoutingScope, type RoutingEnvironment } from '../basic-info/routingCloudStore';
+import { useRoutingCloudStore, type RoutingScope } from '../basic-info/routingCloudStore';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnnouncementChrome } from '../../components/AnnouncementOverlays';
 import { Brand, UserProfile } from '../../components/PlatformChrome';
@@ -53,7 +53,6 @@ export default function OperationConfigLayout() {
     return { country: 'NG', tenant: 'PALMPAY', environment: 'PROD' };
   });
   const [draft, setDraft] = useState<Partial<ScopeSelection>>({});
-  const [legacyEnvironment, setLegacyEnvironment] = useState<RoutingEnvironment>('PROD');
   const mapping = mappings.find(row => row.country === selected.country && row.tenant === selected.tenant);
   const applied: RoutingScope | undefined = mapping ? { ...mapping, environment: selected.environment } : undefined;
   const canApply = Boolean(draft.country && draft.tenant && draft.environment
@@ -96,8 +95,8 @@ export default function OperationConfigLayout() {
       </Sider>
       <Layout className="operation-config-main">
         <Header className="operation-config-header operation-config-header-scoped">
-          <div className="operation-config-scope-controls">
-            {scopedPage ? <>
+          {scopedPage && (
+            <div className="operation-config-scope-controls">
               <div className="operation-config-scope-field">
                 <label><span className="scope-required">*</span> Country:</label>
                 <Select className="operation-config-country" aria-label="Country" placeholder="Select"
@@ -117,14 +116,8 @@ export default function OperationConfigLayout() {
                   onChange={environment => setDraft({ ...draft, environment })} />
               </div>
               <Button type="primary" disabled={!canApply} onClick={applyScope}>Apply</Button>
-            </> : (
-              <div className="operation-config-scope-field">
-                <label>Env:</label>
-                <Select aria-label="Env" value={legacyEnvironment} options={environments.map(value => ({ value }))}
-                  onChange={setLegacyEnvironment} />
-              </div>
-            )}
-          </div>
+            </div>
+          )}
           <div className="operation-config-header-actions">
             <AnnouncementChrome />
             <UserProfile />

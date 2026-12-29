@@ -34,6 +34,7 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
   const businessType = Form.useWatch('businessType', form);
   const bulkValues = Form.useWatch([], bulkForm) as Partial<BulkFields> | undefined;
   const pos = query?.businessType === 'POS';
+  const bulkPos = (bulkValues?.businessType ?? query?.businessType) === 'POS';
   const rows = query ? queryInstitutions(records, query) : [];
   const institutionNames = options([
     ...records.filter(row => row.businessType === businessType).map(row => row.institutionName),
@@ -49,16 +50,25 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
     setQuery(undefined);
   }
 
+  function openBulk() {
+    if (!query) return;
+    bulkForm.resetFields();
+    bulkForm.setFieldsValue({ businessType: query.businessType, service: query.service });
+    setBulkOpen(true);
+  }
+
   function bulkTargets(values: InstitutionBulkFilters) {
-    if (!query) return [];
-    return getInstitutionBulkTargets(records, {
-      ...values, country: scope.country, businessType: query.businessType, service: query.service,
-    });
+    return getInstitutionBulkTargets(records, { ...values, country: scope.country });
   }
 
   const matching = bulkTargets(bulkValues ?? {});
-  const changes = bulkValues?.status ? matching.filter(row => row.routeEnabled !== (bulkValues.status === 'ON')) : [];
+  const hasChanges = matching.some(row => row.routeEnabled !== (bulkValues?.status === 'ON'));
   const reviewing = matching.some(row => row.pendingStatus !== undefined);
+  const bulkRecords = records.filter(row => (row.businessType === 'POS') === bulkPos
+    && (!bulkValues?.businessType || row.businessType === bulkValues.businessType));
+  const bulkInstitutionNames = options(bulkRecords
+    .filter(row => !bulkValues?.service || row.service === bulkValues.service)
+    .map(row => row.institutionName));
 
   function saveBulk(values: BulkFields) {
     const targets = bulkTargets(values);
@@ -126,7 +136,7 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
       </RoutingQueryForm>
       {query && <section className="availability-monitoring-table-card">
         <div className="service-channel-institution-actions">
-          <Button type="primary" onClick={() => { bulkForm.resetFields(); setBulkOpen(true); }}>Bulk</Button>
+          <Button type="primary" onClick={openBulk}>Bulk</Button>
         </div>
         <Table<InstitutionOperation> className="service-channel-operation-table" rowKey="id" dataSource={rows}
           scroll={{ x: pos ? 1680 : 1250 }} pagination={{ defaultPageSize: 10, showSizeChanger: true, showQuickJumper: true, showTotal: total => `Total ${total} items` }}
@@ -134,26 +144,22 @@ function InstitutionContent({ scope }: { scope: RoutingScope }) {
       </section>}
     </div>
     <Modal title="Bulk Operation" open={bulkOpen} forceRender onCancel={() => setBulkOpen(false)}
-      onOk={() => bulkForm.submit()} okButtonProps={{ disabled: !bulkValues?.status || !changes.length || reviewing }} width={600}>
-      <RoutingQueryContext query={query && { ...query, tenant: scope.tenant, environment: scope.environment }} />
+      onOk={() => bulkForm.submit()} okButtonProps={{ disabled: !bulkValues?.status || !hasChanges || reviewing }} width={600}>
+      <RoutingQueryContext query={{ country: scope.country, tenant: scope.tenant, environment: scope.environment }} />
       <Form form={bulkForm} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }} onFinish={saveBulk} className="service-channel-operation-dialog">
-        {pos ? <>
+        <RoutingServiceFields servicesWithoutBusinessType={bulkRecords.map(row => row.service)}
+          onBusinessTypeChange={() => bulkForm.setFieldsValue({ institutionName: undefined, issuerBank: undefined, cardScheme: undefined })}
+          onServiceChange={() => bulkForm.setFieldValue('institutionName', undefined)} />
+        {bulkPos ? <>
           <Form.Item label="Issuer Bank" name="issuerBank" rules={[{ required: true, whitespace: true }]} preserve={false}>
             <Input placeholder="Bank code or name" />
           </Form.Item>
           <Form.Item label="Card Scheme" name="cardScheme" rules={[{ required: true, whitespace: true }]} preserve={false}><Input /></Form.Item>
         </> : <Form.Item label="Institution Name" name="institutionName" rules={[{ required: true }]} preserve={false}>
-          <Select allowClear showSearch options={options(records.filter(row => row.businessType === query?.businessType && row.service === query?.service).map(row => row.institutionName))} />
+          <Select allowClear showSearch options={bulkInstitutionNames} />
         </Form.Item>}
         <Form.Item label="Status" name="status" rules={[{ required: true }]}><Select options={statusOptions} /></Form.Item>
       </Form>
-      <div className="institution-bulk-preview">
-        <div className="institution-bulk-scope">Bulk applies to all matching Service Channels in this query context.</div>
-        <div>Matching records: <strong>{matching.length}</strong></div>
-        {bulkValues?.status && <div>Status changes: <strong>{changes.length}</strong></div>}
-        <div>Affected Service Channels: <strong>{new Set(changes.map(row => JSON.stringify([row.serviceChannel, row.party]))).size}</strong></div>
-        {reviewing && <div className="institution-bulk-warning">Some matching records are under review.</div>}
-      </div>
     </Modal>
   </div>;
 }

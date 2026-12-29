@@ -42,13 +42,14 @@ function hasQueryScope(filters: InstitutionOperationFilters) {
 }
 
 export function getInstitutionBulkTargets(rows: InstitutionOperation[], filters: InstitutionBulkFilters) {
-  if (!hasQueryScope(filters)) return [];
-  const pos = filters.businessType === 'POS';
+  if (!normalize(filters.country)) return [];
+  const pos = normalize(filters.businessType) ? same(filters.businessType, 'POS') : Boolean(filters.issuerBank || filters.cardScheme);
   if (pos ? !normalize(filters.issuerBank) || !normalize(filters.cardScheme) : !normalize(filters.institutionName)) return [];
 
   return rows.filter(row => {
-    if (!same(row.country, filters.country) || !same(row.service, filters.service) ||
-        !same(row.businessType, filters.businessType)) return false;
+    if (!same(row.country, filters.country) || same(row.businessType, 'POS') !== pos) return false;
+    if (normalize(filters.businessType) && !same(row.businessType, filters.businessType)) return false;
+    if (normalize(filters.service) && !same(row.service, filters.service)) return false;
     if (!pos) return same(row.institutionName, filters.institutionName);
 
     const { issuerBank, cardScheme } = parsePosInstitution(row);

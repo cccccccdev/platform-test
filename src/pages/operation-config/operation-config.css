@@ -387,10 +387,6 @@
 
 .service-channel-operation-table .service-channel-operation-icon { width: 32px; height: 32px; padding: 0; font-size: 17px; }
 
-.institution-bulk-preview { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 12px 0 4px; border-top: 1px solid #f0f0f0; color: #595959; }
-.institution-bulk-scope { flex-basis: 100%; font-size: 13px; color: #737373; }
-.institution-bulk-preview strong { color: #262626; }
-.institution-bulk-warning { flex-basis: 100%; color: #d46b08; }
 
 .pos-acquirer-page .service-channel-attribute-grid .ant-form-item-label { flex-basis: 245px; max-width: 45%; }
 .pos-acquirer-page .service-channel-attribute-grid .ant-form-item-label > label { justify-content: flex-start; }
